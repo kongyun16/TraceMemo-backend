@@ -1,0 +1,11 @@
+CREATE TABLE IF NOT EXISTS source_document (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY, projectId BIGINT NOT NULL, title VARCHAR(200) NOT NULL,
+ fileType VARCHAR(16) NOT NULL, content LONGBLOB NOT NULL, uploaderId BIGINT NOT NULL,
+ status VARCHAR(16) NOT NULL, failureReason VARCHAR(500), createTime DATETIME DEFAULT CURRENT_TIMESTAMP,
+ INDEX idx_project(projectId,id), FOREIGN KEY(projectId) REFERENCES project(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS source_paragraph (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY, documentId BIGINT NOT NULL, paragraphNumber INT NOT NULL,
+ content MEDIUMTEXT NOT NULL, UNIQUE KEY uk_paragraph(documentId,paragraphNumber),
+ FOREIGN KEY(documentId) REFERENCES source_document(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
