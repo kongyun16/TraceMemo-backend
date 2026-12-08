@@ -2,6 +2,7 @@ package com.kongyun.tracememobackend;
 
 import com.kongyun.tracememobackend.exception.BusinessException;
 import com.kongyun.tracememobackend.model.req.project.*;
+import com.kongyun.tracememobackend.model.enums.ProjectStatusEnum;
 import com.kongyun.tracememobackend.service.*;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -95,7 +96,7 @@ class ProjectIntegrationTest {
         projectService.update(update, manager);
         assertEquals("修改后的项目", projectService.get(id, manager).getProjectName());
         projectService.archive(id, manager);
-        assertEquals("archived", projectService.get(id, manager).getStatus());
+        assertEquals(ProjectStatusEnum.ARCHIVED, projectService.get(id, manager).getStatus());
         assertThrows(BusinessException.class, () -> projectService.update(update, manager));
         assertThrows(BusinessException.class, () -> projectMemberService.add(id, memberAccount, manager));
     }
@@ -125,7 +126,8 @@ class ProjectIntegrationTest {
             .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code").value(40101));
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
                 .get("/project/get").param("id", id.toString()).session(ownerSession))
-            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.data.projectRole").value("manager"));
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.data.projectRole").value("manager"))
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.data.status").value("active"));
 
         projectMemberService.add(id, memberAccount, manager);
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders

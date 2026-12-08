@@ -1,5 +1,6 @@
 package com.kongyun.tracememobackend.model.entity;
 
+import com.kongyun.tracememobackend.model.enums.ProjectStatusEnum;
 import lombok.Data;
 
 import java.time.LocalDateTime;
@@ -14,7 +15,7 @@ public class Project {
 
     private Long creatorId;
 
-    private String status;
+    private ProjectStatusEnum status;
 
     private LocalDateTime createTime;
 

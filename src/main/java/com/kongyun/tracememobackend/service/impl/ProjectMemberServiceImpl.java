@@ -1,5 +1,6 @@
 package com.kongyun.tracememobackend.service.impl;
 
+import com.kongyun.tracememobackend.model.enums.ProjectStatusEnum;
 import com.kongyun.tracememobackend.model.enums.ProjectMemberRoleEnum;
 import com.kongyun.tracememobackend.exception.*;
 import com.kongyun.tracememobackend.mapper.*;
@@ -48,7 +49,7 @@ public class ProjectMemberServiceImpl implements ProjectMemberService {
         Project project = projectMapper.lockById(projectId);
         requireManager(projectId, operatorId);
         ThrowUtils.throwIf(project == null, ErrorCode.NOT_FOUND_ERROR);
-        ThrowUtils.throwIf(!"active".equals(project.getStatus()), ErrorCode.OPERATION_ERROR, "归档项目不可修改");
+        ThrowUtils.throwIf(project.getStatus() != ProjectStatusEnum.ACTIVE, ErrorCode.OPERATION_ERROR, "归档项目不可修改");
         return project;
     }
 

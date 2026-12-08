@@ -1,5 +1,6 @@
 package com.kongyun.tracememobackend.service.impl;
 
+import com.kongyun.tracememobackend.model.enums.ProjectStatusEnum;
 import com.kongyun.tracememobackend.model.enums.ProjectMemberRoleEnum;
 import cn.hutool.core.bean.BeanUtil;
 import com.kongyun.tracememobackend.exception.*;
@@ -35,6 +36,7 @@ public class ProjectServiceImpl implements ProjectService {
         project.setProjectName(request.getProjectName().trim());
         project.setDescription(request.getDescription());
         project.setCreatorId(userId);
+        project.setStatus(ProjectStatusEnum.ACTIVE);
         projectMapper.insert(project);
         ProjectMember member = new ProjectMember();
         member.setProjectId(project.getId());
@@ -72,7 +74,7 @@ public class ProjectServiceImpl implements ProjectService {
     public void update(ProjectUpdateRequest request, Long userId) {
         validate(request.getProjectName(), request.getDescription());
         Project project = lockActive(request.getId(), userId);
-        ThrowUtils.throwIf(!"active".equals(project.getStatus()), ErrorCode.OPERATION_ERROR, "归档项目不可修改");
+        ThrowUtils.throwIf(project.getStatus() != ProjectStatusEnum.ACTIVE, ErrorCode.OPERATION_ERROR, "归档项目不可修改");
         project.setProjectName(request.getProjectName().trim());
         project.setDescription(request.getDescription());
         projectMapper.update(project);
@@ -82,6 +84,6 @@ public class ProjectServiceImpl implements ProjectService {
     @Transactional
     public void archive(Long projectId, Long userId) {
         lockActive(projectId, userId);
-        projectMapper.archive(projectId);
+        projectMapper.updateStatus(projectId, ProjectStatusEnum.ARCHIVED);
     }
 }

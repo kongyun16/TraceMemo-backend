@@ -29,4 +29,5 @@ knife4j:
 
 
 mybatis:
+  type-handlers-package: com.kongyun.tracememobackend.mapper.typehandler
   mapper-locations: classpath*:mapper/*.xml
