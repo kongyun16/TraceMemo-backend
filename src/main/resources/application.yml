@@ -27,3 +27,6 @@ knife4j:
     language: zh_cn
 
 
+
+mybatis:
+  mapper-locations: classpath*:mapper/*.xml
