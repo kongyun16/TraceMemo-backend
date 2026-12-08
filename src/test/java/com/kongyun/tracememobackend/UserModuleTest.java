@@ -14,42 +14,42 @@ import static org.mockito.Mockito.*;
 class UserModuleTest {
     @Test
     void registrationReturnsGeneratedIdAndHandlesConcurrentDuplicate() {
-        UserMapper mapper = mock(UserMapper.class);
-        UserServiceImpl service = new UserServiceImpl(mapper);
-        when(mapper.insert(any())).thenAnswer(call -> {
+        UserMapper userMapper = mock(UserMapper.class);
+        UserServiceImpl userService = new UserServiceImpl(userMapper);
+        when(userMapper.insert(any())).thenAnswer(call -> {
             User user = call.getArgument(0);
             assertEquals("user", user.getUserRole());
             assertNotEquals("password123", user.getUserPassword());
             user.setId(42L);
             return 1;
         });
-        assertEquals(42L, service.userRegister("alice", "password123", "password123"));
-        doThrow(new DuplicateKeyException("duplicate")).when(mapper).insert(any());
+        assertEquals(42L, userService.userRegister("alice", "password123", "password123"));
+        doThrow(new DuplicateKeyException("duplicate")).when(userMapper).insert(any());
         assertThrows(BusinessException.class,
-            () -> service.userRegister("alice", "password123", "password123"));
+            () -> userService.userRegister("alice", "password123", "password123"));
     }
 
     @Test
     void loginRefreshesUserAndRejectsDeletedSessionUser() {
-        UserMapper mapper = mock(UserMapper.class);
-        UserServiceImpl service = new UserServiceImpl(mapper);
+        UserMapper userMapper = mock(UserMapper.class);
+        UserServiceImpl userService = new UserServiceImpl(userMapper);
         User user = User.builder().id(7L).userAccount("alice").userRole("user")
-            .userPassword(service.getEncryptPassword("password123")).build();
-        when(mapper.findByAccount("alice")).thenReturn(user);
+            .userPassword(userService.getEncryptPassword("password123")).build();
+        when(userMapper.findByAccount("alice")).thenReturn(user);
         MockHttpServletRequest request = new MockHttpServletRequest();
-        assertEquals(7L, service.userLogin("alice", "password123", request).getId());
-        when(mapper.findById(7L)).thenReturn(null);
-        assertThrows(BusinessException.class, () -> service.getLoginUser(request));
+        assertEquals(7L, userService.userLogin("alice", "password123", request).getId());
+        when(userMapper.findById(7L)).thenReturn(null);
+        assertThrows(BusinessException.class, () -> userService.getLoginUser(request));
     }
 
     @Test
     void rejectsUnapprovedSortBeforeCallingDatabase() {
-        UserMapper mapper = mock(UserMapper.class);
+        UserMapper userMapper = mock(UserMapper.class);
         UserQueryRequest query = new UserQueryRequest();
         query.setSortField("id; DROP TABLE user");
         assertThrows(BusinessException.class,
-            () -> new UserServiceImpl(mapper).listUserVOByPage(query));
-        verifyNoInteractions(mapper);
+            () -> new UserServiceImpl(userMapper).listUserVOByPage(query));
+        verifyNoInteractions(userMapper);
     }
 
     @Test
