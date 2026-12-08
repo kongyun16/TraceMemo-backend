@@ -14,8 +14,8 @@ public interface ProjectMemberMapper {
     @Select("SELECT * FROM project_member WHERE projectId=#{projectId} AND userId=#{userId}")
     ProjectMember find(@Param("projectId") Long projectId, @Param("userId") Long userId);
 
-    @Select("SELECT COUNT(*) FROM project_member WHERE projectId=#{projectId} AND projectRole='manager'")
-    long countManagers(Long projectId);
+    @Select("SELECT COUNT(*) FROM project_member WHERE projectId=#{projectId} AND projectRole=#{projectRole}")
+    long countByRole(@Param("projectId") Long projectId, @Param("projectRole") String projectRole);
 
     @Select("SELECT m.*,u.userAccount,u.userName,u.userAvatar FROM project_member m JOIN user u ON m.userId=u.id WHERE m.projectId=#{projectId} ORDER BY m.createTime,m.id")
     List<ProjectMemberVO> list(Long projectId);

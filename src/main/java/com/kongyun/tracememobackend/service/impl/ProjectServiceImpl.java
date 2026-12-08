@@ -1,5 +1,6 @@
 package com.kongyun.tracememobackend.service.impl;
 
+import com.kongyun.tracememobackend.model.enums.ProjectMemberRoleEnum;
 import cn.hutool.core.bean.BeanUtil;
 import com.kongyun.tracememobackend.exception.*;
 import com.kongyun.tracememobackend.mapper.*;
@@ -38,7 +39,7 @@ public class ProjectServiceImpl implements ProjectService {
         ProjectMember member = new ProjectMember();
         member.setProjectId(project.getId());
         member.setUserId(userId);
-        member.setProjectRole("manager");
+        member.setProjectRole(ProjectMemberRoleEnum.MANAGER.getValue());
         projectMemberMapper.insert(member);
         return project.getId();
     }

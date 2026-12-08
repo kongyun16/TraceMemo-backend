@@ -1,5 +1,6 @@
 package com.kongyun.tracememobackend.service.impl;
 
+import com.kongyun.tracememobackend.model.enums.ProjectMemberRoleEnum;
 import com.kongyun.tracememobackend.exception.*;
 import com.kongyun.tracememobackend.mapper.*;
 import com.kongyun.tracememobackend.model.entity.*;
@@ -28,7 +29,7 @@ public class ProjectMemberServiceImpl implements ProjectMemberService {
     @Override
     public ProjectMember requireManager(Long projectId, Long userId) {
         ProjectMember member = requireMember(projectId, userId);
-        ThrowUtils.throwIf(!"manager".equals(member.getProjectRole()), ErrorCode.NO_AUTH_ERROR, "需要项目经理权限");
+        ThrowUtils.throwIf(!ProjectMemberRoleEnum.MANAGER.getValue().equals(member.getProjectRole()), ErrorCode.NO_AUTH_ERROR, "需要项目经理权限");
         return member;
     }
 
@@ -38,7 +39,10 @@ public class ProjectMemberServiceImpl implements ProjectMemberService {
         return projectMemberMapper.list(projectId);
     }
 
-    // All membership mutations lock the same project row before checking permissions.
+    /**
+     * 在成员变更事务中锁定项目记录，再校验操作者的项目经理权限和项目状态。
+     * 同一项目的成员变更共用这把行锁，避免并发请求同时按旧角色作出权限判断。
+     */
     private Project lockActiveProject(Long projectId, Long operatorId) {
         ThrowUtils.throwIf(projectId == null || projectId <= 0, ErrorCode.PARAMS_ERROR);
         Project project = projectMapper.lockById(projectId);
@@ -61,7 +65,7 @@ public class ProjectMemberServiceImpl implements ProjectMemberService {
         ProjectMember member = new ProjectMember();
         member.setProjectId(projectId);
         member.setUserId(user.getId());
-        member.setProjectRole("member");
+        member.setProjectRole(ProjectMemberRoleEnum.MEMBER.getValue());
         projectMemberMapper.insert(member);
     }
 
@@ -75,14 +79,14 @@ public class ProjectMemberServiceImpl implements ProjectMemberService {
     private void checkTargetPermission(Project project, ProjectMember target, Long operatorId) {
         ThrowUtils.throwIf(target.getUserId().equals(project.getCreatorId()), ErrorCode.NO_AUTH_ERROR,
                 "不能降级或移除项目创建者");
-        ThrowUtils.throwIf("manager".equals(target.getProjectRole())
+        ThrowUtils.throwIf(ProjectMemberRoleEnum.MANAGER.getValue().equals(target.getProjectRole())
                         && !operatorId.equals(project.getCreatorId()) && !operatorId.equals(target.getUserId()),
                 ErrorCode.NO_AUTH_ERROR, "只有创建者可以降级或移除其他项目经理");
     }
 
     private void checkLastManager(ProjectMember member) {
-        ThrowUtils.throwIf("manager".equals(member.getProjectRole())
-                && projectMemberMapper.countManagers(member.getProjectId()) <= 1,
+        ThrowUtils.throwIf(ProjectMemberRoleEnum.MANAGER.getValue().equals(member.getProjectRole())
+                && projectMemberMapper.countByRole(member.getProjectId(), ProjectMemberRoleEnum.MANAGER.getValue()) <= 1,
                 ErrorCode.OPERATION_ERROR, "项目至少保留一名经理");
     }
 
@@ -90,12 +94,17 @@ public class ProjectMemberServiceImpl implements ProjectMemberService {
     @Transactional
     public void changeRole(Long projectId, Long userId, String role, Long operatorId) {
         Project project = lockActiveProject(projectId, operatorId);
-        ThrowUtils.throwIf(!"manager".equals(role) && !"member".equals(role), ErrorCode.PARAMS_ERROR);
+        ProjectMemberRoleEnum requestedRole = ProjectMemberRoleEnum.getEnumByValue(role);
+        ThrowUtils.throwIf(requestedRole == null, ErrorCode.PARAMS_ERROR, "无效的项目成员角色");
         ProjectMember target = getTarget(projectId, userId);
-        if (role.equals(target.getProjectRole())) return;
+        if (requestedRole.getValue().equals(target.getProjectRole())) {
+            return;
+        }
         checkTargetPermission(project, target, operatorId);
-        if ("member".equals(role)) checkLastManager(target);
-        target.setProjectRole(role);
+        if (requestedRole == ProjectMemberRoleEnum.MEMBER) {
+            checkLastManager(target);
+        }
+        target.setProjectRole(requestedRole.getValue());
         projectMemberMapper.updateRole(target);
     }
 
