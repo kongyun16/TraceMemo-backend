@@ -19,7 +19,7 @@ server:
 springdoc:
   group-configs:
     - group: 'default'
-      packages-to-scan: com.kongyun.tracememo.controller
+      packages-to-scan: com.kongyun.tracememobackend.controller
 # knife4j
 knife4j:
   enable: true
