@@ -2,6 +2,7 @@ package com.kongyun.tracememobackend.mapper;
 
 import com.kongyun.tracememobackend.model.entity.ProjectMember;
 import com.kongyun.tracememobackend.model.vo.ProjectMemberVO;
+import com.kongyun.tracememobackend.model.req.project.ProjectMemberQueryRequest;
 import org.apache.ibatis.annotations.*;
 import java.util.List;
 
@@ -25,4 +26,9 @@ public interface ProjectMemberMapper {
 
     @Delete("DELETE FROM project_member WHERE id=#{id}")
     int delete(Long id);
+
+ @Select("<script>SELECT COUNT(*) FROM project_member m JOIN user u ON m.userId=u.id WHERE m.projectId=#{query.projectId}<if test=\"query.keyword != null and query.keyword != &quot;&quot;\"> AND (LOCATE(#{query.keyword},u.userAccount)>0 OR LOCATE(#{query.keyword},u.userName)>0)</if><if test=\"query.projectRole != null and query.projectRole != &quot;&quot;\"> AND m.projectRole=#{query.projectRole}</if></script>")
+ long countPage(@Param("query") ProjectMemberQueryRequest query);
+ @Select("<script>SELECT m.*,u.userAccount,u.userName,u.userAvatar FROM project_member m JOIN user u ON m.userId=u.id WHERE m.projectId=#{query.projectId}<if test=\"query.keyword != null and query.keyword != &quot;&quot;\"> AND (LOCATE(#{query.keyword},u.userAccount)>0 OR LOCATE(#{query.keyword},u.userName)>0)</if><if test=\"query.projectRole != null and query.projectRole != &quot;&quot;\"> AND m.projectRole=#{query.projectRole}</if> ORDER BY m.createTime,m.id LIMIT #{query.pageSize} OFFSET #{query.offset}</script>")
+ List<ProjectMemberVO> selectPage(@Param("query") ProjectMemberQueryRequest query);
 }

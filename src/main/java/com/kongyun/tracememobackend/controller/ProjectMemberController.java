@@ -19,6 +19,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class ProjectMemberController {
     private final ProjectMemberService projectMemberService;
+    private final com.kongyun.tracememobackend.mapper.ProjectMemberMapper projectMemberMapper;
     private final UserService userService;
 
     @GetMapping("/list")
@@ -51,4 +52,15 @@ public class ProjectMemberController {
         return ResultUtils.success(true);
     }
 
+    @PostMapping("/list/page")
+    @Operation(summary = "分页查询")
+    public BaseResponse<Page<ProjectMemberVO>> pageQuery(@RequestBody ProjectMemberQueryRequest query, HttpServletRequest request) {
+        Long userId = userService.getLoginUser(request).getId();
+        ThrowUtils.throwIf(query == null || query.getPageNum() < 1 || query.getPageSize() < 1
+                || query.getPageSize() > 100, ErrorCode.PARAMS_ERROR);
+        projectMemberService.requireMember(query.getProjectId(), userId);
+        Page<ProjectMemberVO> page = new Page<>(query.getPageNum(), query.getPageSize(), projectMemberMapper.countPage(query));
+        page.setRecords(projectMemberMapper.selectPage(query));
+        return ResultUtils.success(page);
+    }
 }
