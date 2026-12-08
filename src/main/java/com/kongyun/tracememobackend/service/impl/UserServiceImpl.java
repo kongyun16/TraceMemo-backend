@@ -32,8 +32,8 @@ import java.util.stream.Collectors;
 @Service
 
 public class UserServiceImpl implements UserService {
-    private final UserMapper mapper;
-    public UserServiceImpl(UserMapper mapper) { this.mapper = mapper; }
+    private final UserMapper userMapper;
+    public UserServiceImpl(UserMapper userMapper) { this.userMapper = userMapper; }
 
 
     /**
@@ -118,7 +118,7 @@ public class UserServiceImpl implements UserService {
         //2.加密
         String encryptPassword = getEncryptPassword(userPassword);
         //3.查询用户是否存在
-        User user = mapper.findByAccount(userAccount);
+        User user = userMapper.findByAccount(userAccount);
         if (user != null && !encryptPassword.equals(user.getUserPassword())) { user = null; }
         if(user == null){
             throw new BusinessException(ErrorCode.PARAMS_ERROR, "用户不存在或密码错误");
@@ -161,7 +161,7 @@ public class UserServiceImpl implements UserService {
             throw new BusinessException(ErrorCode.PARAMS_ERROR, "两次输入的密码不一致");
         }
         //2.查询用户是否已经存在
-        long count = mapper.countByAccount(userAccount);
+        long count = userMapper.countByAccount(userAccount);
         if(count > 0){
             throw new BusinessException(ErrorCode.PARAMS_ERROR, "用户已存在");
         }
@@ -195,7 +195,7 @@ public class UserServiceImpl implements UserService {
 
 
     @Override
-    public User getById(Long id) { return id == null ? null : mapper.findById(id); }
+    public User getById(Long id) { return id == null ? null : userMapper.findById(id); }
 
     @Override
     public boolean save(User user) {
@@ -205,7 +205,7 @@ public class UserServiceImpl implements UserService {
         if (user.getUserRole() == null) user.setUserRole(UserConstant.DEFAULT_ROLE);
         ThrowUtils.throwIf(UserRoleEnum.getEnumByValue(user.getUserRole()) == null,
             ErrorCode.PARAMS_ERROR, "用户角色无效");
-        try { return mapper.insert(user) == 1; }
+        try { return userMapper.insert(user) == 1; }
         catch (org.springframework.dao.DuplicateKeyException exception) {
             throw new BusinessException(ErrorCode.PARAMS_ERROR, "用户账号已存在");
         }
@@ -214,13 +214,13 @@ public class UserServiceImpl implements UserService {
     @Override
     public boolean updateById(User user) {
         ThrowUtils.throwIf(getById(user.getId()) == null, ErrorCode.NOT_FOUND_ERROR);
-        return mapper.update(user) == 1;
+        return userMapper.update(user) == 1;
     }
 
     @Override
     public boolean removeById(Long id) {
         ThrowUtils.throwIf(id == null || id <= 0, ErrorCode.PARAMS_ERROR);
-        return mapper.softDelete(id) == 1;
+        return userMapper.softDelete(id) == 1;
     }
 
     @Override
@@ -236,8 +236,8 @@ public class UserServiceImpl implements UserService {
         if (field == null || field.isBlank()) query.setSortField("createTime");
         ThrowUtils.throwIf(query.getSortOrder() != null && !java.util.Set.of("ascend","descend").contains(query.getSortOrder()),
             ErrorCode.PARAMS_ERROR, "排序方向无效");
-        var page = new com.kongyun.tracememobackend.common.Page<UserVO>(number,size,mapper.count(query));
-        page.setRecords(getUserVOList(mapper.findPage(query,(number-1)*size,size)));
+        var page = new com.kongyun.tracememobackend.common.Page<UserVO>(number,size,userMapper.count(query));
+        page.setRecords(getUserVOList(userMapper.findPage(query,(number-1)*size,size)));
         return page;
     }
 }
