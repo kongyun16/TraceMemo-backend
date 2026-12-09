@@ -1,7 +1,8 @@
 package com.kongyun.tracememobackend.service.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.kongyun.tracememobackend.ai.ProjectQuestionService;
+import com.kongyun.tracememobackend.ai.ProjectMemoryChatServiceFactory;
+import com.kongyun.tracememobackend.ai.tools.ProjectMemoryTools;
 import com.kongyun.tracememobackend.exception.*;
 import com.kongyun.tracememobackend.manager.ProjectChatMemory;
 import com.kongyun.tracememobackend.mapper.*;
@@ -10,7 +11,7 @@ import com.kongyun.tracememobackend.model.enums.*;
 import com.kongyun.tracememobackend.model.req.project.ProjectChatRequest;
 import com.kongyun.tracememobackend.service.*;
 
-import dev.langchain4j.data.message.ChatMessageSerializer;
+import dev.langchain4j.model.chat.response.ChatResponse;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -22,6 +23,8 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 @Service
 @RequiredArgsConstructor
@@ -31,7 +34,7 @@ public class ProjectChatServiceImpl implements ProjectChatService {
     private final ProjectMapper projectMapper;
     private final FactAuditMapper factAuditMapper;
     private final ProjectMemberService projectMemberService;
-    private final ProjectQuestionService projectQuestionService;
+    private final ProjectMemoryChatServiceFactory projectMemoryChatServiceFactory;
     private final ProjectChatMemory projectChatMemory;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
@@ -166,49 +169,59 @@ public class ProjectChatServiceImpl implements ProjectChatService {
             Long userId,
             SseEmitter emitter) {
         try {
-            event(emitter, "status", Map.of("message", "正在查询项目记忆"));
-            var catalog = factAuditMapper.facts(session.getProjectId());
-            ThrowUtils.throwIf(catalog.size() > 500, ErrorCode.OPERATION_ERROR, "项目事项较多，请缩小查询范围");
-            List<Long> ids = List.of();
-            boolean ambiguous = false;
-            if (!catalog.isEmpty()) {
-                String input =
-                        objectMapper.writeValueAsString(
-                                Map.of(
-                                        "question", question,
-                                        "history",
-                                                ChatMessageSerializer.messagesToJson(
-                                                        projectChatMemory.history(session.getId())),
-                                        "catalog",
-                                                catalog.stream()
-                                                        .map(
-                                                                fact ->
-                                                                        Map.of(
-                                                                                "id",
-                                                                                fact.getId(),
-                                                                                "subject",
-                                                                                fact.getSubject(),
-                                                                                "attribute",
-                                                                                fact.getAttribute(),
-                                                                                "factType",
-                                                                                fact.getFactType()))
-                                                        .toList()));
-                var matched = projectQuestionService.match(input);
-                ThrowUtils.throwIf(
-                        matched == null
-                                || matched.getFactIds() == null
-                                || matched.getFactIds().size() > 10,
-                        ErrorCode.OPERATION_ERROR,
-                        "问题定位结果无效");
-                ids = matched.getFactIds().stream().distinct().toList();
-                Set<Long> allowed = new HashSet<>(catalog.stream().map(FactItem::getId).toList());
-                ThrowUtils.throwIf(
-                        !allowed.containsAll(ids), ErrorCode.OPERATION_ERROR, "问题定位引用了无效事项");
-                ambiguous = matched.isAmbiguous();
+            ProjectChatSession currentSession = requireSession(session.getId(), userId);
+            if (!runId.equals(currentSession.getActiveRun())) {
+                emitter.complete();
+                return;
             }
-            final List<Long> chosenIds = ids;
-            final boolean needsClarification = ambiguous;
-            // 模型只定位事项。发送答案前重新读取有效值，审核变更和回答落库共用项目锁。
+            event(emitter, "status", Map.of("message", "正在查询项目记忆"));
+            ProjectMemoryTools tools =
+                    new ProjectMemoryTools(
+                            session.getProjectId(),
+                            userId,
+                            session.getId(),
+                            runId,
+                            factAuditMapper,
+                            projectChatMapper,
+                            projectMemberService,
+                            description -> {
+                                try {
+                                    event(emitter, "status", Map.of("message", description));
+                                } catch (Exception exception) {
+                                    throw new IllegalStateException(exception);
+                                }
+                            });
+            var service =
+                    projectMemoryChatServiceFactory.create(
+                            tools, projectChatMemory.history(session.getId()));
+            CompletableFuture<ChatResponse> completion = new CompletableFuture<>();
+            service.answer(question)
+                    .onPartialResponse(
+                            part -> {
+                                try {
+                                    var active = projectChatMapper.session(session.getId());
+                                    if (active == null || !runId.equals(active.getActiveRun())) {
+                                        completion.completeExceptionally(
+                                                new IllegalStateException("本轮已停止"));
+                                        return;
+                                    }
+                                    projectMemberService.requireMember(
+                                            session.getProjectId(), userId);
+                                    event(emitter, "delta", Map.of("text", part));
+                                } catch (Exception exception) {
+                                    completion.completeExceptionally(exception);
+                                }
+                            })
+                    .onCompleteResponse(completion::complete)
+                    .onError(completion::completeExceptionally)
+                    .start();
+            ChatResponse response = completion.get(150, TimeUnit.SECONDS);
+            String answerText = response.aiMessage().text();
+            ThrowUtils.throwIf(
+                    answerText == null || answerText.isBlank(),
+                    ErrorCode.OPERATION_ERROR,
+                    "模型未返回有效回答");
+            // 回答落库前复核工具所用版本；期间发生变更则丢弃本轮流式草稿。
             ProjectChatMessage completed =
                     transactionTemplate.execute(
                             transaction -> {
@@ -217,56 +230,13 @@ public class ProjectChatServiceImpl implements ProjectChatService {
                                 ProjectChatSession locked =
                                         projectChatMapper.lockSession(session.getId());
                                 if (!runId.equals(locked.getActiveRun())) return null;
-                                List<FactItem> selected =
-                                        factAuditMapper.facts(session.getProjectId()).stream()
-                                                .filter(fact -> chosenIds.contains(fact.getId()))
-                                                .toList();
-                                String text;
-                                List<FactItem> sources = new ArrayList<>();
-                                String projectName =
-                                        projectMapper
-                                                .findById(session.getProjectId())
-                                                .getProjectName();
-                                if (needsClarification) {
-                                    text =
-                                            "请明确要查询的对象或属性："
-                                                    + String.join(
-                                                            "；",
-                                                            selected.stream()
-                                                                    .map(
-                                                                            fact ->
-                                                                                    fact
-                                                                                                    .getSubject()
-                                                                                            + "／"
-                                                                                            + fact
-                                                                                                    .getAttribute())
-                                                                    .toList());
-                                } else if (selected.isEmpty()) {
-                                    text = projectName + "：暂无已确认记录。请明确项目对象及需要查询的负责人、交付日期或客户偏好。";
-                                } else {
-                                    List<String> lines = new ArrayList<>();
-                                    for (FactItem fact : selected) {
-                                        lines.add(
-                                                fact.getSubject()
-                                                        + "／"
-                                                        + fact.getAttribute()
-                                                        + "："
-                                                        + (fact.getCurrentVersionId() == null
-                                                                ? "暂无已确认记录"
-                                                                : fact.getValue()));
-                                        if (fact.getCurrentVersionId() != null) sources.add(fact);
-                                    }
-                                    text =
-                                            projectName
-                                                    + (char) 10
-                                                    + String.join(String.valueOf((char) 10), lines);
-                                }
+                                List<FactItem> sources = tools.verifiedSources();
                                 ProjectChatMessage reply =
                                         message(
                                                 session.getId(),
                                                 runId,
                                                 ChatMessageRoleEnum.ASSISTANT,
-                                                text,
+                                                answerText,
                                                 ChatMessageStatusEnum.COMPLETED);
                                 try {
                                     reply.setSourcesJson(objectMapper.writeValueAsString(sources));
@@ -282,9 +252,10 @@ public class ProjectChatServiceImpl implements ProjectChatService {
             emitter.complete();
         } catch (Exception exception) {
             log.error("项目记忆问答失败，会话：{}", session.getId(), exception);
-            stopRun(session.getId(), runId, "回答失败，请稍后重试", ChatMessageStatusEnum.FAILED);
+            stopRun(session.getId(), runId, "回答失败或依据已变化，请重新提问", ChatMessageStatusEnum.FAILED);
             try {
-                event(emitter, "business-error", Map.of("message", "回答失败，请稍后重试"));
+                event(emitter, "reset", Map.of());
+                event(emitter, "business-error", Map.of("message", "回答失败或依据已变化，请重新提问"));
             } catch (Exception ignored) {
                 /* 连接已关闭，消息状态已保存。 */
             }

@@ -3,14 +3,20 @@ package com.kongyun.tracememobackend;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-import com.kongyun.tracememobackend.ai.ProjectQuestionService;
+import com.kongyun.tracememobackend.ai.ProjectMemoryChatService;
+import com.kongyun.tracememobackend.ai.ProjectMemoryChatServiceFactory;
 import com.kongyun.tracememobackend.ai.model.*;
+import com.kongyun.tracememobackend.ai.tools.ProjectMemoryTools;
 import com.kongyun.tracememobackend.exception.BusinessException;
 import com.kongyun.tracememobackend.mapper.*;
 import com.kongyun.tracememobackend.model.entity.*;
 import com.kongyun.tracememobackend.model.enums.*;
 import com.kongyun.tracememobackend.model.req.project.*;
 import com.kongyun.tracememobackend.service.*;
+
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.service.TokenStream;
 
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,6 +28,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 @SpringBootTest
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -31,7 +39,7 @@ class ProjectChatIntegrationTest {
     @Autowired UserService userService;
     @Autowired FactAuditMapper factAuditMapper;
     @Autowired JdbcTemplate jdbcTemplate;
-    @MockitoBean ProjectQuestionService projectQuestionService;
+    @MockitoBean ProjectMemoryChatServiceFactory projectMemoryChatServiceFactory;
 
     @BeforeAll
     void schema() throws Exception {
@@ -59,6 +67,73 @@ class ProjectChatIntegrationTest {
         }
         fail("回答未在测试期限内完成");
         return null;
+    }
+
+    /** 模拟模型回调，但实际执行只读工具，保留数据库版本与权限验证。 */
+    private void mockAnswer(Long factId, CountDownLatch started, CountDownLatch release) {
+        when(projectMemoryChatServiceFactory.create(any(), any()))
+                .thenAnswer(
+                        invocation -> {
+                            ProjectMemoryTools tools = invocation.getArgument(0);
+                            ProjectMemoryChatService service = mock(ProjectMemoryChatService.class);
+                            TokenStream stream = mock(TokenStream.class, RETURNS_SELF);
+                            AtomicReference<Consumer<String>> partial = new AtomicReference<>();
+                            AtomicReference<Consumer<ChatResponse>> complete =
+                                    new AtomicReference<>();
+                            AtomicReference<Consumer<Throwable>> error = new AtomicReference<>();
+                            doAnswer(
+                                            callback -> {
+                                                partial.set(callback.getArgument(0));
+                                                return stream;
+                                            })
+                                    .when(stream)
+                                    .onPartialResponse(any());
+                            doAnswer(
+                                            callback -> {
+                                                complete.set(callback.getArgument(0));
+                                                return stream;
+                                            })
+                                    .when(stream)
+                                    .onCompleteResponse(any());
+                            doAnswer(
+                                            callback -> {
+                                                error.set(callback.getArgument(0));
+                                                return stream;
+                                            })
+                                    .when(stream)
+                                    .onError(any());
+                            doAnswer(
+                                            callback -> {
+                                                try {
+                                                    if (started != null) {
+                                                        started.countDown();
+                                                        release.await(15, TimeUnit.SECONDS);
+                                                    }
+                                                    tools.searchProjectFacts("", "", 1);
+                                                    tools.getCurrentFacts(List.of(factId));
+                                                    FactItem fact = factAuditMapper.fact(factId);
+                                                    String text =
+                                                            fact.getCurrentVersionId() == null
+                                                                    ? "暂无已确认记录"
+                                                                    : fact.getValue();
+                                                    partial.get().accept(text);
+                                                    complete.get()
+                                                            .accept(
+                                                                    ChatResponse.builder()
+                                                                            .aiMessage(
+                                                                                    AiMessage.from(
+                                                                                            text))
+                                                                            .build());
+                                                } catch (Throwable failure) {
+                                                    error.get().accept(failure);
+                                                }
+                                                return null;
+                                            })
+                                    .when(stream)
+                                    .start();
+                            when(service.answer(anyString())).thenReturn(stream);
+                            return service;
+                        });
     }
 
     @Test
@@ -93,9 +168,7 @@ class ProjectChatIntegrationTest {
             fact.setVersion(1);
             factAuditMapper.activate(fact);
 
-            ProjectQuestionMatch match = new ProjectQuestionMatch();
-            match.setFactIds(List.of(factId));
-            when(projectQuestionService.match(anyString())).thenReturn(match);
+            mockAnswer(factId, null, null);
             var first = projectChatService.create(projectId, "交付日期", userId);
             assertThrows(
                     BusinessException.class,
@@ -125,13 +198,7 @@ class ProjectChatIntegrationTest {
             assertEquals("[]", revoked.getSourcesJson());
 
             CountDownLatch started = new CountDownLatch(1);
-            when(projectQuestionService.match(anyString()))
-                    .thenAnswer(
-                            invocation -> {
-                                started.countDown();
-                                release.await(15, TimeUnit.SECONDS);
-                                return match;
-                            });
+            mockAnswer(factId, started, release);
             projectChatService.send(question(first.getId(), "测试停止"), userId);
             assertTrue(started.await(10, TimeUnit.SECONDS));
             assertThrows(

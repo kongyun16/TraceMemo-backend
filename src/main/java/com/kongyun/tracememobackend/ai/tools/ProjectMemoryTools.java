@@ -1,0 +1,186 @@
+package com.kongyun.tracememobackend.ai.tools;
+
+import com.kongyun.tracememobackend.exception.*;
+import com.kongyun.tracememobackend.mapper.*;
+import com.kongyun.tracememobackend.model.entity.FactItem;
+import com.kongyun.tracememobackend.service.ProjectMemberService;
+
+import dev.langchain4j.agent.tool.*;
+
+import java.util.*;
+import java.util.function.Consumer;
+
+/** 每轮独立的只读工具，项目和成员身份由服务端绑定。 */
+public class ProjectMemoryTools {
+    private final Long projectId;
+    private final Long userId;
+    private final String sessionId;
+    private final String runId;
+    private final FactAuditMapper factAuditMapper;
+    private final ProjectChatMapper projectChatMapper;
+    private final ProjectMemberService projectMemberService;
+    private final Consumer<String> progress;
+    private final Map<Long, FactItem> accessed = new LinkedHashMap<>();
+    private int calls;
+
+    public ProjectMemoryTools(
+            Long projectId,
+            Long userId,
+            String sessionId,
+            String runId,
+            FactAuditMapper factAuditMapper,
+            ProjectChatMapper projectChatMapper,
+            ProjectMemberService projectMemberService,
+            Consumer<String> progress) {
+        this.projectId = projectId;
+        this.userId = userId;
+        this.sessionId = sessionId;
+        this.runId = runId;
+        this.factAuditMapper = factAuditMapper;
+        this.projectChatMapper = projectChatMapper;
+        this.projectMemberService = projectMemberService;
+        this.progress = progress;
+    }
+
+    private void beforeCall(String description) {
+        projectMemberService.requireMember(projectId, userId);
+        var session = projectChatMapper.session(sessionId);
+        ThrowUtils.throwIf(
+                session == null || !runId.equals(session.getActiveRun()),
+                ErrorCode.OPERATION_ERROR,
+                "本轮回答已停止");
+        ThrowUtils.throwIf(++calls > 10, ErrorCode.OPERATION_ERROR, "本轮查询次数达到上限");
+        progress.accept(description);
+    }
+
+    @Tool("搜索当前项目的事实目录。可用短关键词和事实类型筛选，空关键词列出事项。返回的是目录及生效状态，需要继续读取当前值。")
+    public Object searchProjectFacts(
+            @P("对象或属性关键词，可为空。一次用一个短词，如部署；没有匹配时尝试交付、上线等表达") String keyword,
+            @P("RESPONSIBLE_PERSON、DELIVERY_DATE、CUSTOMER_PREFERENCE，或空字符串表示全部") String factType,
+            @P("页码，从1开始，每页20项") int page) {
+        beforeCall("正在搜索项目事项");
+        String query = keyword == null ? "" : keyword.strip().toLowerCase(Locale.ROOT);
+        ThrowUtils.throwIf(page < 1 || page > 1000 || query.length() > 100, ErrorCode.PARAMS_ERROR);
+        var matches =
+                factAuditMapper.facts(projectId).stream()
+                        .filter(
+                                fact ->
+                                        factType == null
+                                                || factType.isBlank()
+                                                || fact.getFactType().name().equals(factType))
+                        .filter(
+                                fact ->
+                                        (fact.getSubject() + " " + fact.getAttribute())
+                                                .toLowerCase(Locale.ROOT)
+                                                .contains(query))
+                        .toList();
+        return Map.of(
+                "total",
+                matches.size(),
+                "page",
+                page,
+                "items",
+                matches.stream()
+                        .skip((long) (page - 1) * 20)
+                        .limit(20)
+                        .map(
+                                fact ->
+                                        Map.of(
+                                                "factId",
+                                                fact.getId(),
+                                                "subject",
+                                                fact.getSubject(),
+                                                "attribute",
+                                                fact.getAttribute(),
+                                                "factType",
+                                                fact.getFactType(),
+                                                "effective",
+                                                fact.getCurrentVersionId() != null))
+                        .toList());
+    }
+
+    @Tool("读取事项的当前已确认值。撤销的事项返回暂无已确认记录。最多读取10项，ID必须来自当前项目搜索结果。")
+    public Object getCurrentFacts(@P("事实ID列表") List<Long> factIds) {
+        beforeCall("正在读取当前有效记忆");
+        ThrowUtils.throwIf(
+                factIds == null || factIds.isEmpty() || factIds.size() > 10,
+                ErrorCode.PARAMS_ERROR);
+        List<Map<String, Object>> result = new ArrayList<>();
+        int length = 0;
+        for (Long id : factIds.stream().distinct().toList()) {
+            FactItem fact = requireFact(id);
+            length += fact.getValue() == null ? 0 : fact.getValue().length();
+            ThrowUtils.throwIf(length > 12000, ErrorCode.PARAMS_ERROR, "返回内容过长，请减少一次读取的事项");
+            remember(fact);
+            result.add(
+                    Map.of(
+                            "factId",
+                            id,
+                            "subject",
+                            fact.getSubject(),
+                            "attribute",
+                            fact.getAttribute(),
+                            "value",
+                            fact.getCurrentVersionId() == null ? "暂无已确认记录" : fact.getValue(),
+                            "version",
+                            fact.getVersion(),
+                            "effective",
+                            fact.getCurrentVersionId() != null));
+        }
+        return result;
+    }
+
+    @Tool("查看当前有效事实的原文依据。仅返回已确认版本的来源，不读取未审核资料。")
+    public Object getFactEvidence(@P("事实ID") Long factId) {
+        beforeCall("正在核对原文依据");
+        FactItem fact = requireFact(factId);
+        remember(fact);
+        String source = fact.getSourceSnapshot() == null ? "暂无已确认依据" : fact.getSourceSnapshot();
+        boolean truncated = source.length() > 12000;
+        return Map.of(
+                "factId",
+                factId,
+                "effective",
+                fact.getCurrentVersionId() != null,
+                "source",
+                truncated ? source.substring(0, 12000) : source,
+                "truncated",
+                truncated);
+    }
+
+    private void remember(FactItem fact) {
+        FactItem previous = accessed.get(fact.getId());
+        ThrowUtils.throwIf(
+                previous != null && previous.getVersion() != fact.getVersion(),
+                ErrorCode.OPERATION_ERROR,
+                "查询期间记忆已变化，请重试");
+        accessed.put(fact.getId(), fact);
+    }
+
+    private FactItem requireFact(Long id) {
+        FactItem fact = factAuditMapper.fact(id);
+        ThrowUtils.throwIf(
+                fact == null || !projectId.equals(fact.getProjectId()),
+                ErrorCode.NO_AUTH_ERROR,
+                "事项不属于当前项目或不可访问");
+        return fact;
+    }
+
+    /** 在持有项目锁时复核工具读取的版本，避免提交已过期的答案。 */
+    public List<FactItem> verifiedSources() {
+        projectMemberService.requireMember(projectId, userId);
+        ThrowUtils.throwIf(calls == 0, ErrorCode.OPERATION_ERROR, "本轮未查询项目记忆");
+        List<FactItem> sources = new ArrayList<>();
+        for (FactItem previous : accessed.values()) {
+            FactItem current = requireFact(previous.getId());
+            ThrowUtils.throwIf(
+                    current.getVersion() != previous.getVersion()
+                            || !Objects.equals(
+                                    current.getCurrentVersionId(), previous.getCurrentVersionId()),
+                    ErrorCode.OPERATION_ERROR,
+                    "回答期间项目记忆已更新，请重新提问");
+            if (current.getCurrentVersionId() != null) sources.add(current);
+        }
+        return sources;
+    }
+}
