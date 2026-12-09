@@ -93,4 +93,42 @@ public interface FactAuditMapper {
             "SELECT f.*,v.value,v.sourceSnapshot FROM fact_item f LEFT JOIN fact_version v ON"
                     + " f.currentVersionId=v.id WHERE f.id=#{id} FOR UPDATE")
     FactItem lockFact(Long id);
+
+    /** 读取人工确认过的表达映射，推荐界面可直接展示既有归属。 */
+    @Select(
+            """
+            SELECT f.*,v.value,v.sourceSnapshot
+            FROM fact_alias a JOIN fact_item f ON a.factId=f.id
+            LEFT JOIN fact_version v ON f.currentVersionId=v.id
+            WHERE a.projectId=#{projectId} AND a.subject=#{subject}
+              AND a.attribute=#{attribute} AND a.factType=#{factType}
+            """)
+    FactItem aliasFact(AuditCandidate candidate);
+
+    @Select(
+            """
+            SELECT f.*,v.value,v.sourceSnapshot
+            FROM fact_alias a JOIN fact_item f ON a.factId=f.id
+            LEFT JOIN fact_version v ON f.currentVersionId=v.id
+            WHERE a.projectId=#{projectId} AND a.subject=#{subject}
+              AND a.attribute=#{attribute} AND a.factType=#{factType}
+            FOR UPDATE
+            """)
+    FactItem lockAliasFact(AuditCandidate candidate);
+
+    @Insert(
+            """
+            INSERT INTO fact_alias(projectId,factType,subject,attribute,factId,creatorId)
+            VALUES(#{candidate.projectId},#{candidate.factType},#{candidate.subject},
+                   #{candidate.attribute},#{factId},#{userId})
+            """)
+    int insertAlias(
+            @Param("candidate") AuditCandidate candidate,
+            @Param("factId") Long factId,
+            @Param("userId") Long userId);
+
+    @Select(
+            "SELECT factId,subject,attribute FROM fact_alias WHERE projectId=#{projectId} ORDER BY"
+                + " id")
+    List<FactAlias> aliases(Long projectId);
 }

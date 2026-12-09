@@ -48,6 +48,13 @@ class ProjectMemoryToolsTest {
         when(factAuditMapper.facts(1L)).thenReturn(List.of(fact));
         when(factAuditMapper.fact(10L)).thenReturn(fact);
         assertNotNull(tools.searchProjectFacts("部署", "DELIVERY_DATE", 1));
+        FactAlias alias = new FactAlias();
+        alias.setFactId(10L);
+        alias.setSubject("发布模块");
+        alias.setAttribute("排期");
+        when(factAuditMapper.aliases(1L)).thenReturn(List.of(alias));
+        Map<?, ?> search = (Map<?, ?>) tools.searchProjectFacts("发布", "", 1);
+        assertEquals(1, search.get("total"));
         tools.getCurrentFacts(List.of(10L));
         assertEquals(1, tools.verifiedSources().size());
         FactItem changed = new FactItem();

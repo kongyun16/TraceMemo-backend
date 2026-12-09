@@ -2,6 +2,7 @@ package com.kongyun.tracememobackend.ai.tools;
 
 import com.kongyun.tracememobackend.exception.*;
 import com.kongyun.tracememobackend.mapper.*;
+import com.kongyun.tracememobackend.model.entity.FactAlias;
 import com.kongyun.tracememobackend.model.entity.FactItem;
 import com.kongyun.tracememobackend.service.ProjectMemberService;
 
@@ -61,6 +62,7 @@ public class ProjectMemoryTools {
         beforeCall("正在搜索项目事项");
         String query = keyword == null ? "" : keyword.strip().toLowerCase(Locale.ROOT);
         ThrowUtils.throwIf(page < 1 || page > 1000 || query.length() > 100, ErrorCode.PARAMS_ERROR);
+        var aliases = factAuditMapper.aliases(projectId);
         var matches =
                 factAuditMapper.facts(projectId).stream()
                         .filter(
@@ -68,11 +70,7 @@ public class ProjectMemoryTools {
                                         factType == null
                                                 || factType.isBlank()
                                                 || fact.getFactType().name().equals(factType))
-                        .filter(
-                                fact ->
-                                        (fact.getSubject() + " " + fact.getAttribute())
-                                                .toLowerCase(Locale.ROOT)
-                                                .contains(query))
+                        .filter(fact -> matchesName(fact, query, aliases))
                         .toList();
         return Map.of(
                 "total",
@@ -95,8 +93,35 @@ public class ProjectMemoryTools {
                                                 "factType",
                                                 fact.getFactType(),
                                                 "effective",
-                                                fact.getCurrentVersionId() != null))
+                                                fact.getCurrentVersionId() != null,
+                                                "aliases",
+                                                aliases.stream()
+                                                        .filter(
+                                                                alias ->
+                                                                        alias.getFactId()
+                                                                                .equals(
+                                                                                        fact
+                                                                                                .getId()))
+                                                        .map(
+                                                                alias ->
+                                                                        alias.getSubject()
+                                                                                + "／"
+                                                                                + alias
+                                                                                        .getAttribute())
+                                                        .toList()))
                         .toList());
+    }
+
+    /** 同时搜索规范名称和人工确认的别名，始终返回同一个事实ID。 */
+    private boolean matchesName(FactItem fact, String query, List<FactAlias> aliases) {
+        String name = fact.getSubject() + " " + fact.getAttribute();
+        if (name.toLowerCase(Locale.ROOT).contains(query)) return true;
+        for (FactAlias alias : aliases) {
+            if (!alias.getFactId().equals(fact.getId())) continue;
+            String aliasName = alias.getSubject() + " " + alias.getAttribute();
+            if (aliasName.toLowerCase(Locale.ROOT).contains(query)) return true;
+        }
+        return false;
     }
 
     @Tool("读取事项的当前已确认值。撤销的事项返回暂无已确认记录。最多读取10项，ID必须来自当前项目搜索结果。")

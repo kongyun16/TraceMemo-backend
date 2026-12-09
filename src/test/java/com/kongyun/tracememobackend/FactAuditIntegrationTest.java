@@ -38,6 +38,7 @@ class FactAuditIntegrationTest {
     void schema() throws Exception {
         try (var connection = jdbcTemplate.getDataSource().getConnection()) {
             ScriptUtils.executeSqlScript(connection, new FileSystemResource("sql/audit.sql"));
+            ScriptUtils.executeSqlScript(connection, new FileSystemResource("sql/fact_alias.sql"));
         }
     }
 
@@ -86,6 +87,65 @@ class FactAuditIntegrationTest {
         request.setAction(ReviewActionEnum.APPROVE);
         request.setReason("已核对原文");
         return request;
+    }
+
+    private Long renamedDocument(Long projectId, Long userId, String value) throws Exception {
+        Long id = document(projectId, userId, value);
+        DocumentExtraction extraction = documentExtractionMapper.find(id);
+        ReviewResult result =
+                objectMapper.readValue(extraction.getResultJson(), ReviewResult.class);
+        result.getCandidates().getFirst().setSubject("宣传片样片");
+        result.getCandidates().getFirst().setAttribute("计划交付日");
+        extraction.setResultJson(objectMapper.writeValueAsString(result));
+        documentExtractionMapper.complete(extraction);
+        return id;
+    }
+
+    @Test
+    void linksAliasesAndReusesCanonicalFact() throws Exception {
+        Long userId =
+                userService.userRegister(
+                        "alias-" + UUID.randomUUID(), "password123", "password123");
+        ProjectCreateRequest create = new ProjectCreateRequest();
+        create.setProjectName("别名测试");
+        Long projectId = projectService.create(create, userId);
+        Long originalId = document(projectId, userId, "12月11日");
+        var original = factAuditService.candidates(originalId, userId).getFirst();
+        factAuditService.review(approve(original.getId(), 0), userId);
+        var fact = factAuditService.facts(projectId, userId).getFirst();
+
+        Long aliasId = renamedDocument(projectId, userId, "12月14日");
+        var candidate = factAuditService.candidates(aliasId, userId).getFirst();
+        assertEquals(
+                fact.getId(),
+                factAuditService.matches(candidate.getId(), userId).getFirst().getFact().getId());
+        var request = approve(candidate.getId(), 1);
+        request.setMatchMode(FactMatchModeEnum.EXISTING);
+        request.setFactId(fact.getId());
+        factAuditService.review(request, userId);
+        assertEquals(1, factAuditService.facts(projectId, userId).size());
+        assertEquals(2, factAuditService.facts(projectId, userId).getFirst().getVersion());
+        assertEquals(1, factAuditMapper.aliases(projectId).size());
+
+        Long nextId = renamedDocument(projectId, userId, "12月18日");
+        var next = factAuditService.candidates(nextId, userId).getFirst();
+        var suggested = factAuditService.matches(next.getId(), userId).getFirst();
+        assertTrue(suggested.isExact());
+        assertEquals("人工已确认的名称别名", suggested.getReason());
+        var duplicate = approve(next.getId(), 0);
+        duplicate.setMatchMode(FactMatchModeEnum.NEW);
+        assertThrows(BusinessException.class, () -> factAuditService.review(duplicate, userId));
+        factAuditService.review(approve(next.getId(), 2), userId);
+        assertEquals(1, factAuditService.facts(projectId, userId).size());
+        assertEquals("12月18日", factAuditService.facts(projectId, userId).getFirst().getValue());
+
+        Long otherProject = projectService.create(create, userId);
+        Long otherDocument = document(otherProject, userId, "12月20日");
+        var otherCandidate = factAuditService.candidates(otherDocument, userId).getFirst();
+        var crossProject = approve(otherCandidate.getId(), 0);
+        crossProject.setMatchMode(FactMatchModeEnum.EXISTING);
+        crossProject.setFactId(fact.getId());
+        assertThrows(BusinessException.class, () -> factAuditService.review(crossProject, userId));
     }
 
     @Test

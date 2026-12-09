@@ -6,6 +6,7 @@ import com.kongyun.tracememobackend.mapper.*;
 import com.kongyun.tracememobackend.model.entity.*;
 import com.kongyun.tracememobackend.model.enums.*;
 import com.kongyun.tracememobackend.model.req.project.FactReviewRequest;
+import com.kongyun.tracememobackend.model.vo.FactMatchVO;
 import com.kongyun.tracememobackend.service.*;
 
 import lombok.RequiredArgsConstructor;
@@ -13,8 +14,13 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -80,6 +86,86 @@ public class FactAuditServiceImpl implements FactAuditService {
             factAuditMapper.insertCandidate(candidate);
         }
         return factAuditMapper.candidates(documentId);
+    }
+
+    /** 优先展示人工别名与精确匹配，其余同类型事项按名称相似度排序。 */
+    @Override
+    public List<FactMatchVO> matches(Long candidateId, Long userId) {
+        AuditCandidate candidate = factAuditMapper.candidate(candidateId);
+        ThrowUtils.throwIf(candidate == null, ErrorCode.NOT_FOUND_ERROR);
+        projectMemberService.requireMember(candidate.getProjectId(), userId);
+        FactItem alias = factAuditMapper.aliasFact(candidate);
+        List<FactMatchVO> result = new ArrayList<>();
+        for (FactItem fact : factAuditMapper.facts(candidate.getProjectId())) {
+            if (fact.getFactType() != candidate.getFactType()) continue;
+            boolean canonical =
+                    fact.getSubject().equals(candidate.getSubject())
+                            && fact.getAttribute().equals(candidate.getAttribute());
+            boolean knownAlias = alias != null && alias.getId().equals(fact.getId());
+            FactMatchVO match = new FactMatchVO();
+            match.setFact(fact);
+            match.setExact(canonical || knownAlias);
+            match.setScore(
+                    match.isExact()
+                            ? 100
+                            : (int)
+                                    (similarity(candidate.getSubject(), fact.getSubject()) * 70
+                                            + similarity(
+                                                            candidate.getAttribute(),
+                                                            fact.getAttribute())
+                                                    * 30));
+            match.setReason(
+                    knownAlias
+                            ? "人工已确认的名称别名"
+                            : canonical
+                                    ? "主体与属性完全一致"
+                                    : match.getScore() > 25 ? "名称相近，请核对是否同一事项" : "同类型事项，可手动选择");
+            result.add(match);
+        }
+        result.sort(Comparator.comparingInt(FactMatchVO::getScore).reversed());
+        return result;
+    }
+
+    /** 仅消除空白和标点并比较相邻字符，保留上线、测试等语义差异供人工核对。 */
+    private double similarity(String first, String second) {
+        String left = first.toLowerCase(Locale.ROOT).replaceAll("[\\p{Punct}\\s]", "");
+        String right = second.toLowerCase(Locale.ROOT).replaceAll("[\\p{Punct}\\s]", "");
+        if (left.equals(right)) return 1;
+        if (left.isEmpty() || right.isEmpty()) return 0;
+        Set<String> leftParts = new HashSet<>();
+        Set<String> rightParts = new HashSet<>();
+        for (int index = 0; index < left.length() - 1; index++)
+            leftParts.add(left.substring(index, index + 2));
+        for (int index = 0; index < right.length() - 1; index++)
+            rightParts.add(right.substring(index, index + 2));
+        if (leftParts.isEmpty() || rightParts.isEmpty()) return 0;
+        Set<String> shared = new HashSet<>(leftParts);
+        shared.retainAll(rightParts);
+        return 2.0 * shared.size() / (leftParts.size() + rightParts.size());
+    }
+
+    private FactItem resolveFact(AuditCandidate candidate, FactReviewRequest request) {
+        FactItem resolved = factAuditMapper.findFact(candidate);
+        if (resolved == null) resolved = factAuditMapper.lockAliasFact(candidate);
+        if (request.getMatchMode() == FactMatchModeEnum.NEW) {
+            ThrowUtils.throwIf(resolved != null, ErrorCode.OPERATION_ERROR, "该名称已有事项或别名，请选择更新已有事项");
+            return null;
+        }
+        if (request.getMatchMode() == FactMatchModeEnum.EXISTING) {
+            FactItem target = factAuditMapper.lockFact(request.getFactId());
+            ThrowUtils.throwIf(
+                    target == null
+                            || !target.getProjectId().equals(candidate.getProjectId())
+                            || target.getFactType() != candidate.getFactType(),
+                    ErrorCode.PARAMS_ERROR,
+                    "只能关联当前项目内相同类型的事项");
+            ThrowUtils.throwIf(
+                    resolved != null && !resolved.getId().equals(target.getId()),
+                    ErrorCode.OPERATION_ERROR,
+                    "该名称已属于其他事项，请核对已有映射");
+            return target;
+        }
+        return resolved;
     }
 
     private String json(Object value) {
@@ -156,7 +242,7 @@ public class FactAuditServiceImpl implements FactAuditService {
                     candidate.getStatus() != CandidateStatusEnum.PENDING,
                     ErrorCode.OPERATION_ERROR,
                     "候选已审核，请刷新");
-            fact = factAuditMapper.findFact(candidate);
+            fact = resolveFact(candidate, request);
         } else fact = factAuditMapper.lockFact(request.getFactId());
         int before = fact == null ? 0 : fact.getVersion();
         ThrowUtils.throwIf(
@@ -180,10 +266,12 @@ public class FactAuditServiceImpl implements FactAuditService {
                 fact.setFactType(candidate.getFactType());
                 factAuditMapper.insertFact(fact);
             }
-            ThrowUtils.throwIf(
-                    fact.getCurrentVersionId() != null && value.equals(fact.getValue()),
-                    ErrorCode.OPERATION_ERROR,
-                    "与当前有效值重复，可驳回重复候选");
+            boolean sameName =
+                    fact.getSubject().equals(candidate.getSubject())
+                            && fact.getAttribute().equals(candidate.getAttribute());
+            if (!sameName && factAuditMapper.lockAliasFact(candidate) == null) {
+                factAuditMapper.insertAlias(candidate, fact.getId(), userId);
+            }
             FactVersion version = new FactVersion();
             version.setFactId(fact.getId());
             version.setVersion(before + 1);
