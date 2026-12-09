@@ -27,6 +27,9 @@ public class AuditCandidate {
 
     private com.kongyun.tracememobackend.model.enums.CandidateStatusEnum status;
 
+    /** 由当前生效版本计算，不回写历史审核结果。 */
+    private com.kongyun.tracememobackend.model.enums.CandidateEffectEnum effectiveState;
+
     private String reviewReason;
 
     private Long reviewerId;

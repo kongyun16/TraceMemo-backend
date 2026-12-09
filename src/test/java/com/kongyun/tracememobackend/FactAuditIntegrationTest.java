@@ -106,6 +106,9 @@ class FactAuditIntegrationTest {
         factAuditService.review(approve(first.getId(), 0), userId);
         FactItem fact = factAuditService.facts(projectId, userId).getFirst();
         assertEquals("12月11日", fact.getValue());
+        assertEquals(
+                CandidateEffectEnum.ACTIVE,
+                factAuditService.candidates(documentId, userId).getFirst().getEffectiveState());
         assertThrows(
                 BusinessException.class,
                 () -> factAuditService.review(approve(first.getId(), 1), userId));
@@ -122,6 +125,9 @@ class FactAuditIntegrationTest {
         fact = factAuditService.facts(projectId, userId).getFirst();
         assertEquals(2, fact.getVersion());
         assertEquals("12月14日", fact.getValue());
+        assertEquals(
+                CandidateEffectEnum.SUPERSEDED,
+                factAuditService.candidates(documentId, userId).getFirst().getEffectiveState());
 
         Long rejectedId = document(projectId, userId, "12月18日");
         var rejected = factAuditService.candidates(rejectedId, userId).getFirst();
@@ -141,6 +147,9 @@ class FactAuditIntegrationTest {
         revoke.setReason("客户撤回承诺");
         factAuditService.review(revoke, userId);
         assertNull(factAuditService.facts(projectId, userId).getFirst().getCurrentVersionId());
+        assertEquals(
+                CandidateEffectEnum.REVOKED,
+                factAuditService.candidates(changedId, userId).getFirst().getEffectiveState());
         assertEquals(2, factAuditService.versions(fact.getId(), userId).size());
         assertEquals(4, factAuditService.reviews(fact.getId(), userId).size());
         Long factId = fact.getId();

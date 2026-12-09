@@ -8,7 +8,20 @@ import java.util.List;
 
 @Mapper
 public interface FactAuditMapper {
-    @Select("SELECT * FROM fact_candidate WHERE documentId=#{documentId} ORDER BY candidateNumber")
+    @Select(
+            """
+            SELECT c.*,
+              CASE WHEN c.status != 'APPROVED' THEN NULL
+                   WHEN f.currentVersionId IS NULL THEN 'REVOKED'
+                   WHEN v.version = r.afterVersion THEN 'ACTIVE'
+                   ELSE 'SUPERSEDED' END AS effectiveState
+            FROM fact_candidate c
+            LEFT JOIN review_record r ON r.candidateId=c.id AND r.action='APPROVE'
+            LEFT JOIN fact_item f ON f.id=r.factId
+            LEFT JOIN fact_version v ON v.id=f.currentVersionId
+            WHERE c.documentId=#{documentId}
+            ORDER BY c.candidateNumber
+            """)
     List<AuditCandidate> candidates(Long documentId);
 
     @Select("SELECT * FROM fact_candidate WHERE id=#{id}")
@@ -29,12 +42,12 @@ public interface FactAuditMapper {
 
     @Select(
             "SELECT f.*,v.value,v.sourceSnapshot FROM fact_item f LEFT JOIN fact_version v ON"
-                + " f.currentVersionId=v.id WHERE f.projectId=#{projectId} ORDER BY f.id DESC")
+                    + " f.currentVersionId=v.id WHERE f.projectId=#{projectId} ORDER BY f.id DESC")
     List<FactItem> facts(Long projectId);
 
     @Select(
             "SELECT f.*,v.value,v.sourceSnapshot FROM fact_item f LEFT JOIN fact_version v ON"
-                + " f.currentVersionId=v.id WHERE f.id=#{id}")
+                    + " f.currentVersionId=v.id WHERE f.id=#{id}")
     FactItem fact(Long id);
 
     @Select(
@@ -45,7 +58,7 @@ public interface FactAuditMapper {
 
     @Insert(
             "INSERT INTO fact_item(projectId,subject,attribute,factType)"
-                + " VALUES(#{projectId},#{subject},#{attribute},#{factType})")
+                    + " VALUES(#{projectId},#{subject},#{attribute},#{factType})")
     @Options(useGeneratedKeys = true, keyProperty = "id")
     int insertFact(FactItem fact);
 
@@ -57,7 +70,7 @@ public interface FactAuditMapper {
 
     @Update(
             "UPDATE fact_item SET currentVersionId=#{currentVersionId},version=#{version} WHERE"
-                + " id=#{id}")
+                    + " id=#{id}")
     int activate(FactItem fact);
 
     @Insert(
@@ -78,6 +91,6 @@ public interface FactAuditMapper {
 
     @Select(
             "SELECT f.*,v.value,v.sourceSnapshot FROM fact_item f LEFT JOIN fact_version v ON"
-                + " f.currentVersionId=v.id WHERE f.id=#{id} FOR UPDATE")
+                    + " f.currentVersionId=v.id WHERE f.id=#{id} FOR UPDATE")
     FactItem lockFact(Long id);
 }
