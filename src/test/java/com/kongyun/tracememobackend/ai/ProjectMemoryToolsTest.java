@@ -34,6 +34,8 @@ class ProjectMemoryToolsTest {
                         projectChatMapper,
                         projectMemberService,
                         description -> {});
+        assertTrue(tools.verifiedSources().isEmpty(), "非事实交流允许没有工具来源");
+        verifyNoInteractions(factAuditMapper);
         FactItem fact = new FactItem();
         fact.setId(10L);
         fact.setProjectId(1L);

@@ -24,6 +24,34 @@ class ProjectMemoryChatServiceTest {
     @Autowired ProjectMemoryChatServiceFactory projectMemoryChatServiceFactory;
 
     @Test
+    void answersCapabilityQuestionWithoutSearching() throws Exception {
+        FactAuditMapper factAuditMapper = mock(FactAuditMapper.class);
+        ProjectChatMapper projectChatMapper = mock(ProjectChatMapper.class);
+        ProjectMemberService projectMemberService = mock(ProjectMemberService.class);
+        var tools =
+                new ProjectMemoryTools(
+                        1L,
+                        2L,
+                        "session",
+                        "run",
+                        factAuditMapper,
+                        projectChatMapper,
+                        projectMemberService,
+                        description -> {});
+        CompletableFuture<ChatResponse> completion = new CompletableFuture<>();
+        projectMemoryChatServiceFactory
+                .create(tools, List.of())
+                .answer("可以聊天吗？你可以干别的事情吗？")
+                .onPartialResponse(part -> {})
+                .onCompleteResponse(completion::complete)
+                .onError(completion::completeExceptionally)
+                .start();
+        assertFalse(completion.get(120, TimeUnit.SECONDS).aiMessage().text().isBlank());
+        assertTrue(tools.verifiedSources().isEmpty());
+        verifyNoInteractions(factAuditMapper);
+    }
+
+    @Test
     void searchesAndReadsBeforeAnswering() throws Exception {
         FactAuditMapper factAuditMapper = mock(FactAuditMapper.class);
         ProjectChatMapper projectChatMapper = mock(ProjectChatMapper.class);

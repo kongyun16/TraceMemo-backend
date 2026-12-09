@@ -169,7 +169,7 @@ public class ProjectMemoryTools {
     /** 在持有项目锁时复核工具读取的版本，避免提交已过期的答案。 */
     public List<FactItem> verifiedSources() {
         projectMemberService.requireMember(projectId, userId);
-        ThrowUtils.throwIf(calls == 0, ErrorCode.OPERATION_ERROR, "本轮未查询项目记忆");
+        // 招呼、能力介绍和澄清问题无需查事实，允许空来源正常完成。
         List<FactItem> sources = new ArrayList<>();
         for (FactItem previous : accessed.values()) {
             FactItem current = requireFact(previous.getId());
