@@ -16,7 +16,7 @@ import dev.langchain4j.model.chat.response.ChatResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
-import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import java.util.concurrent.ThreadPoolExecutor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -38,7 +38,7 @@ public class ProjectChatServiceImpl implements ProjectChatService {
     private final ProjectChatMemory projectChatMemory;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
-    private final ThreadPoolTaskExecutor projectChatExecutor;
+    private final ThreadPoolExecutor projectChatExecutor;
 
     @Override
     public ProjectChatSession create(Long projectId, String title, Long userId) {
