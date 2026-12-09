@@ -1,5 +1,6 @@
 package com.kongyun.tracememobackend.ai;
 
+import com.kongyun.tracememobackend.ai.tools.ProjectInvestigationTools;
 import com.kongyun.tracememobackend.ai.tools.ProjectMemoryTools;
 
 import dev.langchain4j.data.message.ChatMessage;
@@ -30,6 +31,22 @@ public class ProjectMemoryChatServiceFactory {
                 .chatMemory(memory)
                 .tools(tools)
                 .maxSequentialToolsInvocations(5)
+                .build();
+    }
+
+    /** 调查使用独立提示词和工具预算，模型连接参数与普通问答一致。 */
+    public ProjectInvestigationChatService createInvestigation(
+            ProjectInvestigationTools tools, List<ChatMessage> history) {
+        // 历史仍最多20条；当前轮最多30次工具调用，预留60条工具消息，避免调查问题被挤出窗口。
+        var memory = MessageWindowChatMemory.withMaxMessages(100);
+        history.forEach(memory::add);
+        StreamingChatModel model =
+                applicationContext.getBean("projectMemoryStreamingModel", StreamingChatModel.class);
+        return AiServices.builder(ProjectInvestigationChatService.class)
+                .streamingChatModel(model)
+                .chatMemory(memory)
+                .tools(tools)
+                .maxSequentialToolsInvocations(15)
                 .build();
     }
 }

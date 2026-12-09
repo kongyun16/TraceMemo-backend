@@ -2,6 +2,7 @@ package com.kongyun.tracememobackend.service.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kongyun.tracememobackend.ai.ProjectMemoryChatServiceFactory;
+import com.kongyun.tracememobackend.ai.tools.ProjectInvestigationTools;
 import com.kongyun.tracememobackend.ai.tools.ProjectMemoryTools;
 import com.kongyun.tracememobackend.exception.*;
 import com.kongyun.tracememobackend.manager.ProjectChatMemory;
@@ -12,6 +13,7 @@ import com.kongyun.tracememobackend.model.req.project.ProjectChatRequest;
 import com.kongyun.tracememobackend.service.*;
 
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.service.TokenStream;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -25,6 +27,7 @@ import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 @Service
 @RequiredArgsConstructor
@@ -33,6 +36,9 @@ public class ProjectChatServiceImpl implements ProjectChatService {
     private final ProjectChatMapper projectChatMapper;
     private final ProjectMapper projectMapper;
     private final FactAuditMapper factAuditMapper;
+    private final InvestigationMapper investigationMapper;
+    private final DocumentMapper documentMapper;
+    private final InvestigationReportService investigationReportService;
     private final ProjectMemberService projectMemberService;
     private final ProjectMemoryChatServiceFactory projectMemoryChatServiceFactory;
     private final ProjectChatMemory projectChatMemory;
@@ -42,12 +48,23 @@ public class ProjectChatServiceImpl implements ProjectChatService {
 
     @Override
     public ProjectChatSession create(Long projectId, String title, Long userId) {
+        return createSession(projectId, title, userId, ChatModeEnum.MEMORY);
+    }
+
+    @Override
+    public ProjectChatSession createInvestigation(Long projectId, String title, Long userId) {
+        return createSession(projectId, title, userId, ChatModeEnum.INVESTIGATION);
+    }
+
+    private ProjectChatSession createSession(
+            Long projectId, String title, Long userId, ChatModeEnum mode) {
         projectMemberService.requireMember(projectId, userId);
         String name = title == null || title.isBlank() ? "新的项目对话" : title.strip();
         ProjectChatSession session = new ProjectChatSession();
         session.setId(UUID.randomUUID().toString());
         session.setProjectId(projectId);
         session.setUserId(userId);
+        session.setMode(mode);
         session.setTitle(name.substring(0, Math.min(name.length(), 80)));
         projectChatMapper.insertSession(session);
         return projectChatMapper.session(session.getId());
@@ -69,7 +86,13 @@ public class ProjectChatServiceImpl implements ProjectChatService {
     @Override
     public List<ProjectChatSession> sessions(Long projectId, Long userId) {
         if (projectId != null) projectMemberService.requireMember(projectId, userId);
-        return projectChatMapper.sessions(userId, projectId);
+        return projectChatMapper.sessions(userId, projectId, ChatModeEnum.MEMORY);
+    }
+
+    @Override
+    public List<ProjectChatSession> investigations(Long projectId, Long userId) {
+        projectMemberService.requireMember(projectId, userId);
+        return projectChatMapper.sessions(userId, projectId, ChatModeEnum.INVESTIGATION);
     }
 
     @Override
@@ -144,7 +167,8 @@ public class ProjectChatServiceImpl implements ProjectChatService {
                                     "",
                                     ChatMessageStatusEnum.RUNNING));
                 });
-        SseEmitter emitter = new SseEmitter(180000L);
+        SseEmitter emitter =
+                new SseEmitter(session.getMode() == ChatModeEnum.INVESTIGATION ? 270000L : 180000L);
         emitter.onTimeout(
                 () -> stopRun(session.getId(), runId, "回答超时，请重试", ChatMessageStatusEnum.FAILED));
         emitter.onError(
@@ -169,22 +193,38 @@ public class ProjectChatServiceImpl implements ProjectChatService {
             Long userId,
             SseEmitter emitter) {
         long startedNanos = System.nanoTime();
+        Consumer<String> progress =
+                description -> {
+                    try {
+                        event(emitter, "status", Map.of("message", description));
+                    } catch (Exception exception) {
+                        throw new IllegalStateException(exception);
+                    }
+                };
+        boolean investigation = session.getMode() == ChatModeEnum.INVESTIGATION;
         ProjectMemoryTools tools =
-                new ProjectMemoryTools(
-                        session.getProjectId(),
-                        userId,
-                        session.getId(),
-                        runId,
-                        factAuditMapper,
-                        projectChatMapper,
-                        projectMemberService,
-                        description -> {
-                            try {
-                                event(emitter, "status", Map.of("message", description));
-                            } catch (Exception exception) {
-                                throw new IllegalStateException(exception);
-                            }
-                        });
+                investigation
+                        ? new ProjectInvestigationTools(
+                                session.getProjectId(),
+                                userId,
+                                session.getId(),
+                                runId,
+                                factAuditMapper,
+                                projectChatMapper,
+                                projectMemberService,
+                                progress,
+                                investigationMapper,
+                                documentMapper,
+                                investigationReportService)
+                        : new ProjectMemoryTools(
+                                session.getProjectId(),
+                                userId,
+                                session.getId(),
+                                runId,
+                                factAuditMapper,
+                                projectChatMapper,
+                                projectMemberService,
+                                progress);
         tools.onTrace(
                 trace -> {
                     try {
@@ -199,12 +239,18 @@ public class ProjectChatServiceImpl implements ProjectChatService {
                 emitter.complete();
                 return;
             }
-            event(emitter, "status", Map.of("message", "正在查询项目记忆"));
-            var service =
-                    projectMemoryChatServiceFactory.create(
-                            tools, projectChatMemory.history(session.getId()));
+            event(emitter, "status", Map.of("message", investigation ? "正在规划项目调查" : "正在查询项目记忆"));
+            var history = projectChatMemory.history(session.getId());
+            TokenStream tokenStream =
+                    investigation
+                            ? projectMemoryChatServiceFactory
+                                    .createInvestigation((ProjectInvestigationTools) tools, history)
+                                    .answer(question)
+                            : projectMemoryChatServiceFactory
+                                    .create(tools, history)
+                                    .answer(question);
             CompletableFuture<ChatResponse> completion = new CompletableFuture<>();
-            service.answer(question)
+            tokenStream
                     .onPartialResponse(
                             part -> {
                                 try {
@@ -224,7 +270,7 @@ public class ProjectChatServiceImpl implements ProjectChatService {
                     .onCompleteResponse(completion::complete)
                     .onError(completion::completeExceptionally)
                     .start();
-            ChatResponse response = completion.get(150, TimeUnit.SECONDS);
+            ChatResponse response = completion.get(investigation ? 240 : 150, TimeUnit.SECONDS);
             String answerText = response.aiMessage().text();
             ThrowUtils.throwIf(
                     answerText == null || answerText.isBlank(),

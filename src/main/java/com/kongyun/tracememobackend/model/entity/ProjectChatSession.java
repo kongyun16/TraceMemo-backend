@@ -1,5 +1,7 @@
 package com.kongyun.tracememobackend.model.entity;
 
+import com.kongyun.tracememobackend.model.enums.ChatModeEnum;
+
 import lombok.Data;
 
 /** 项目聊天持久化记录。 */
@@ -12,6 +14,9 @@ public class ProjectChatSession {
     private Long userId;
 
     private String title;
+
+    /** 调查与普通问答使用独立历史。 */
+    private ChatModeEnum mode;
 
     private String activeRun;
 

@@ -51,6 +51,19 @@ class ProjectChatIntegrationTest {
                             .getColumns(
                                     connection.getCatalog(),
                                     null,
+                                    "project_chat_session",
+                                    "mode")) {
+                if (!columns.next())
+                    ScriptUtils.executeSqlScript(
+                            connection,
+                            new FileSystemResource("sql/investigation_chat_migration.sql"));
+            }
+            try (var columns =
+                    connection
+                            .getMetaData()
+                            .getColumns(
+                                    connection.getCatalog(),
+                                    null,
                                     "project_chat_message",
                                     "toolEventsJson")) {
                 if (!columns.next()) {

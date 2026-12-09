@@ -60,6 +60,7 @@ public interface DocumentMapper {
     @Insert(
             "INSERT INTO source_paragraph(documentId,paragraphNumber,content)"
                     + " VALUES(#{documentId},#{paragraphNumber},#{content})")
+    @Options(useGeneratedKeys = true, keyProperty = "id")
     int insertParagraph(SourceParagraph paragraph);
 
     @Insert("INSERT INTO document_object_cleanup(objectKey) VALUES(#{objectKey})")

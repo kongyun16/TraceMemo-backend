@@ -12,7 +12,11 @@ public interface ProjectChatService {
 
     ProjectChatSession create(Long projectId, String title, Long userId);
 
+    ProjectChatSession createInvestigation(Long projectId, String title, Long userId);
+
     List<ProjectChatSession> sessions(Long projectId, Long userId);
+
+    List<ProjectChatSession> investigations(Long projectId, Long userId);
 
     List<ProjectChatMessage> messages(String sessionId, Long beforeId, Long userId);
 

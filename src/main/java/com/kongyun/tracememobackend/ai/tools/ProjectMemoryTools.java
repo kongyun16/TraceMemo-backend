@@ -38,7 +38,7 @@ public class ProjectMemoryTools {
         return new ArrayList<>(traces);
     }
 
-    private void startTrace(String name, String label, Object arguments) {
+    protected void startTrace(String name, String label, Object arguments) {
         ToolCallTrace trace = new ToolCallTrace();
         trace.setSequence(traces.size() + 1);
         trace.setName(name);
@@ -50,7 +50,7 @@ public class ProjectMemoryTools {
         traceConsumer.accept(trace);
     }
 
-    private Object finishTrace(Object result) {
+    protected Object finishTrace(Object result) {
         ToolCallTrace trace = traces.getLast();
         trace.setElapsedMillis((System.nanoTime() - trace.getStartedNanos()) / 1_000_000);
         trace.setStatus(ToolCallStatusEnum.COMPLETED);
@@ -96,15 +96,19 @@ public class ProjectMemoryTools {
         this.progress = progress;
     }
 
-    private void beforeCall(String description) {
+    protected void beforeCall(String description) {
         projectMemberService.requireMember(projectId, userId);
         var session = projectChatMapper.session(sessionId);
         ThrowUtils.throwIf(
                 session == null || !runId.equals(session.getActiveRun()),
                 ErrorCode.OPERATION_ERROR,
                 "本轮回答已停止");
-        ThrowUtils.throwIf(++calls > 10, ErrorCode.OPERATION_ERROR, "本轮查询次数达到上限");
+        ThrowUtils.throwIf(++calls > callLimit(), ErrorCode.OPERATION_ERROR, "本轮查询次数达到上限");
         progress.accept(description);
+    }
+
+    protected int callLimit() {
+        return 10;
     }
 
     @Tool("搜索当前项目的事实目录。可用短关键词和事实类型筛选，空关键词列出事项。返回的是目录及生效状态，需要继续读取当前值。")

@@ -1,6 +1,7 @@
 package com.kongyun.tracememobackend.mapper;
 
 import com.kongyun.tracememobackend.model.entity.*;
+import com.kongyun.tracememobackend.model.enums.ChatModeEnum;
 
 import org.apache.ibatis.annotations.*;
 
@@ -9,8 +10,8 @@ import java.util.List;
 @Mapper
 public interface ProjectChatMapper {
     @Insert(
-            "INSERT INTO project_chat_session(id,projectId,userId,title)"
-                    + " VALUES(#{id},#{projectId},#{userId},#{title})")
+            "INSERT INTO project_chat_session(id,projectId,userId,title,mode)"
+                    + " VALUES(#{id},#{projectId},#{userId},#{title},#{mode})")
     int insertSession(ProjectChatSession session);
 
     @Select("SELECT * FROM project_chat_session WHERE id=#{id}")
@@ -21,11 +22,13 @@ public interface ProjectChatMapper {
 
     @Select(
             "SELECT s.* FROM project_chat_session s JOIN project_member m ON"
-                    + " m.projectId=s.projectId AND m.userId=#{userId} WHERE s.userId=#{userId} AND"
-                    + " (#{projectId} IS NULL OR s.projectId=#{projectId}) ORDER BY s.updateTime"
-                    + " DESC,s.id LIMIT 50")
+                + " m.projectId=s.projectId AND m.userId=#{userId} WHERE s.userId=#{userId} AND"
+                + " s.mode=#{mode} AND (#{projectId} IS NULL OR s.projectId=#{projectId}) ORDER BY"
+                + " s.updateTime DESC,s.id LIMIT 50")
     List<ProjectChatSession> sessions(
-            @Param("userId") Long userId, @Param("projectId") Long projectId);
+            @Param("userId") Long userId,
+            @Param("projectId") Long projectId,
+            @Param("mode") ChatModeEnum mode);
 
     @Update(
             "UPDATE project_chat_session SET activeRun=#{runId},runningSince=NOW(),updateTime=NOW()"

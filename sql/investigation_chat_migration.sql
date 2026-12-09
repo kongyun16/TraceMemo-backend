@@ -1,0 +1,1 @@
+ALTER TABLE project_chat_session ADD COLUMN mode VARCHAR(24) NOT NULL DEFAULT 'MEMORY';
