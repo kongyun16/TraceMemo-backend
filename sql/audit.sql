@@ -1,0 +1,28 @@
+CREATE TABLE IF NOT EXISTS fact_candidate (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY, projectId BIGINT NOT NULL, documentId BIGINT NOT NULL,
+ candidateNumber INT NOT NULL, subject VARCHAR(200) NOT NULL, attribute VARCHAR(100) NOT NULL,
+ factType VARCHAR(32) NOT NULL, value TEXT NOT NULL, nature VARCHAR(32) NOT NULL,
+ evidenceJson MEDIUMTEXT NOT NULL, status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+ reviewReason VARCHAR(1000), reviewerId BIGINT, reviewedAt DATETIME,
+ UNIQUE KEY uk_document_candidate(documentId,candidateNumber),
+ INDEX idx_candidate_project(projectId,status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+CREATE TABLE IF NOT EXISTS fact_item (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY, projectId BIGINT NOT NULL,
+ subject VARCHAR(200) NOT NULL, attribute VARCHAR(100) NOT NULL, factType VARCHAR(32) NOT NULL,
+ version INT NOT NULL DEFAULT 0, currentVersionId BIGINT NULL,
+ UNIQUE KEY uk_fact(projectId,subject,attribute,factType)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+CREATE TABLE IF NOT EXISTS fact_version (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY, factId BIGINT NOT NULL, version INT NOT NULL,
+ value TEXT NOT NULL, sourceSnapshot MEDIUMTEXT NOT NULL, operatorId BIGINT NOT NULL,
+ reason VARCHAR(1000) NOT NULL, createTime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ UNIQUE KEY uk_fact_version(factId,version)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS review_record (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY, projectId BIGINT NOT NULL, factId BIGINT,
+ candidateId BIGINT, action VARCHAR(16) NOT NULL, beforeVersion INT NOT NULL,
+ afterVersion INT NOT NULL, operatorId BIGINT NOT NULL, reason VARCHAR(1000) NOT NULL,
+ createTime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ INDEX idx_review_fact(factId,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

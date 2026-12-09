@@ -1,0 +1,83 @@
+package com.kongyun.tracememobackend.mapper;
+
+import com.kongyun.tracememobackend.model.entity.*;
+
+import org.apache.ibatis.annotations.*;
+
+import java.util.List;
+
+@Mapper
+public interface FactAuditMapper {
+    @Select("SELECT * FROM fact_candidate WHERE documentId=#{documentId} ORDER BY candidateNumber")
+    List<AuditCandidate> candidates(Long documentId);
+
+    @Select("SELECT * FROM fact_candidate WHERE id=#{id}")
+    AuditCandidate candidate(Long id);
+
+    @Insert(
+            "INSERT INTO"
+                + " fact_candidate(projectId,documentId,candidateNumber,subject,attribute,factType,value,nature,evidenceJson,status)"
+                + " VALUES(#{projectId},#{documentId},#{candidateNumber},#{subject},#{attribute},#{factType},#{value},#{nature},#{evidenceJson},'PENDING')")
+    @Options(useGeneratedKeys = true, keyProperty = "id")
+    int insertCandidate(AuditCandidate candidate);
+
+    @Update(
+            "UPDATE fact_candidate SET"
+                + " status=#{status},reviewReason=#{reviewReason},reviewerId=#{reviewerId},reviewedAt=NOW()"
+                + " WHERE id=#{id} AND status='PENDING'")
+    int reviewCandidate(AuditCandidate candidate);
+
+    @Select(
+            "SELECT f.*,v.value,v.sourceSnapshot FROM fact_item f LEFT JOIN fact_version v ON"
+                + " f.currentVersionId=v.id WHERE f.projectId=#{projectId} ORDER BY f.id DESC")
+    List<FactItem> facts(Long projectId);
+
+    @Select(
+            "SELECT f.*,v.value,v.sourceSnapshot FROM fact_item f LEFT JOIN fact_version v ON"
+                + " f.currentVersionId=v.id WHERE f.id=#{id}")
+    FactItem fact(Long id);
+
+    @Select(
+            "SELECT f.*,v.value,v.sourceSnapshot FROM fact_item f LEFT JOIN fact_version v ON"
+                + " f.currentVersionId=v.id WHERE f.projectId=#{projectId} AND f.subject=#{subject}"
+                + " AND f.attribute=#{attribute} AND f.factType=#{factType} FOR UPDATE")
+    FactItem findFact(AuditCandidate candidate);
+
+    @Insert(
+            "INSERT INTO fact_item(projectId,subject,attribute,factType)"
+                + " VALUES(#{projectId},#{subject},#{attribute},#{factType})")
+    @Options(useGeneratedKeys = true, keyProperty = "id")
+    int insertFact(FactItem fact);
+
+    @Insert(
+            "INSERT INTO fact_version(factId,version,value,sourceSnapshot,operatorId,reason)"
+                + " VALUES(#{factId},#{version},#{value},#{sourceSnapshot},#{operatorId},#{reason})")
+    @Options(useGeneratedKeys = true, keyProperty = "id")
+    int insertVersion(FactVersion version);
+
+    @Update(
+            "UPDATE fact_item SET currentVersionId=#{currentVersionId},version=#{version} WHERE"
+                + " id=#{id}")
+    int activate(FactItem fact);
+
+    @Insert(
+            "INSERT INTO"
+                + " review_record(projectId,factId,candidateId,action,beforeVersion,afterVersion,operatorId,reason)"
+                + " VALUES(#{projectId},#{factId},#{candidateId},#{action},#{beforeVersion},#{afterVersion},#{operatorId},#{reason})")
+    int insertReview(ReviewRecord record);
+
+    @Select("SELECT * FROM fact_version WHERE factId=#{id} ORDER BY version DESC")
+    List<FactVersion> versions(Long id);
+
+    @Select("SELECT * FROM review_record WHERE factId=#{id} ORDER BY id DESC")
+    List<ReviewRecord> reviews(Long id);
+
+    /** 获得项目锁后进行当前读，避免MySQL可重复读快照返回旧审核状态。 */
+    @Select("SELECT * FROM fact_candidate WHERE id=#{id} FOR UPDATE")
+    AuditCandidate lockCandidate(Long id);
+
+    @Select(
+            "SELECT f.*,v.value,v.sourceSnapshot FROM fact_item f LEFT JOIN fact_version v ON"
+                + " f.currentVersionId=v.id WHERE f.id=#{id} FOR UPDATE")
+    FactItem lockFact(Long id);
+}
