@@ -9,9 +9,16 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
+import java.util.UUID;
+import com.kongyun.tracememobackend.manager.CosManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import lombok.extern.slf4j.Slf4j;
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class DocumentServiceImpl implements DocumentService {
+ private final CosManager cosManager;
  private final DocumentMapper documentMapper;
  private final ProjectMapper projectMapper;
  private final ProjectMemberService projectMemberService;
@@ -32,6 +39,19 @@ public class DocumentServiceImpl implements DocumentService {
   ThrowUtils.throwIf(!"txt".equals(fileType) && !"docx".equals(fileType),ErrorCode.PARAMS_ERROR,"仅支持TXT和DOCX");
   SourceDocument document=new SourceDocument();
   document.setProjectId(projectId); document.setTitle(title.strip()); document.setFileType(fileType);
+  String objectKey = "documents/" + projectId + "/" + UUID.randomUUID() + "." + fileType;
+  // 先注册回滚清理，上传超时但远端已成功时也可清理本次唯一对象。
+  TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+   @Override
+   public void afterCompletion(int status) {
+    if (status != STATUS_COMMITTED) {
+     try { cosManager.deleteObject(objectKey); }
+     catch (RuntimeException exception) { log.error("回滚清理COS资料失败，对象：{}", objectKey, exception); }
+    }
+   }
+  });
+  cosManager.putObject(objectKey, content);
+  document.setObjectKey(objectKey);
   document.setContent(content); document.setUploaderId(userId); document.setStatus(DocumentStatusEnum.FAILED);
   documentMapper.insert(document);
   parse(document);
@@ -40,7 +60,13 @@ public class DocumentServiceImpl implements DocumentService {
  /** 解析失败也保留原始资料，供查看原因及重新解析。 */
  private void parse(SourceDocument document) {
   List<String> paragraphs;
-  try { paragraphs=documentParser.parse(document.getContent(),document.getFileType()); }
+  try {
+   byte[] content = document.getContent();
+   if (content == null && document.getObjectKey() != null) {
+    content = cosManager.getObject(document.getObjectKey());
+   }
+   paragraphs=documentParser.parse(content,document.getFileType());
+  }
   catch(Exception exception) {
    document.setStatus(DocumentStatusEnum.FAILED);
    document.setFailureReason("解析失败，请检查文件格式；TXT请使用UTF-8编码");
@@ -86,6 +112,10 @@ public class DocumentServiceImpl implements DocumentService {
  public void delete(Long id,Long userId) {
   SourceDocument document=get(id,userId);
   requireWritable(document.getProjectId(),userId);
+  // 删除任务与资料删除在同一事务提交，后台失败后继续重试。
+  SourceDocument stored = documentMapper.lockById(id);
+  ThrowUtils.throwIf(stored == null, ErrorCode.NOT_FOUND_ERROR);
+  if (stored.getObjectKey() != null) documentMapper.enqueueCleanup(stored.getObjectKey());
   documentMapper.delete(id);
  }
 }

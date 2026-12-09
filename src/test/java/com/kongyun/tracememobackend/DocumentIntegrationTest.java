@@ -27,6 +27,11 @@ class DocumentIntegrationTest {
  @BeforeAll void schema() throws Exception {
   try(var connection=jdbcTemplate.getDataSource().getConnection()) {
    ScriptUtils.executeSqlScript(connection,new FileSystemResource("sql/document.sql"));
+   try (var columns = connection.getMetaData().getColumns(connection.getCatalog(), null, "source_document", "objectKey")) {
+    if (!columns.next()) {
+     ScriptUtils.executeSqlScript(connection,new FileSystemResource("sql/document_cos_migration.sql"));
+    }
+   }
   }
  }
  @Test void lifecycleAndPermissions() {
@@ -37,6 +42,8 @@ class DocumentIntegrationTest {
   Long projectId=projectService.create(request,managerId);
   Long id=documentService.importDocument(projectId,"纪要","txt",("第一段"+(char)10+"第二段").getBytes(StandardCharsets.UTF_8),managerId);
   assertEquals(DocumentStatusEnum.READY,documentService.get(id,managerId).getStatus());
+  assertNull(jdbcTemplate.queryForObject("SELECT content FROM source_document WHERE id=?", byte[].class, id));
+  assertNotNull(jdbcTemplate.queryForObject("SELECT objectKey FROM source_document WHERE id=?", String.class, id));
   assertEquals(2,documentService.paragraphs(id,managerId).size());
   assertEquals(2,documentService.paragraphs(id,managerId).get(1).getParagraphNumber());
   assertEquals(1,documentService.list(projectId,"纪",1,5,managerId).getTotalRow());

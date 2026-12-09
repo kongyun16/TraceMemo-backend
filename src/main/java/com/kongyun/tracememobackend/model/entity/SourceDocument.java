@@ -11,6 +11,8 @@ public class SourceDocument {
  private String fileType;
  @JsonIgnore
  private byte[] content;
+ @JsonIgnore
+ private String objectKey;
  private Long uploaderId;
  private DocumentStatusEnum status;
  private String failureReason;

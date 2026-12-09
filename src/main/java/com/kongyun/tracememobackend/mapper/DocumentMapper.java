@@ -4,7 +4,7 @@ import org.apache.ibatis.annotations.*;
 import java.util.List;
 @Mapper
 public interface DocumentMapper {
- @Insert("INSERT INTO source_document(projectId,title,fileType,content,uploaderId,status) VALUES(#{projectId},#{title},#{fileType},#{content},#{uploaderId},#{status})")
+ @Insert("INSERT INTO source_document(projectId,title,fileType,objectKey,uploaderId,status) VALUES(#{projectId},#{title},#{fileType},#{objectKey},#{uploaderId},#{status})")
  @Options(useGeneratedKeys=true,keyProperty="id")
  int insert(SourceDocument document);
  @Select("SELECT * FROM source_document WHERE id=#{id} FOR UPDATE")
@@ -25,4 +25,11 @@ public interface DocumentMapper {
  int deleteParagraphs(Long documentId);
  @Insert("INSERT INTO source_paragraph(documentId,paragraphNumber,content) VALUES(#{documentId},#{paragraphNumber},#{content})")
  int insertParagraph(SourceParagraph paragraph);
+
+ @Insert("INSERT INTO document_object_cleanup(objectKey) VALUES(#{objectKey})")
+ int enqueueCleanup(String objectKey);
+ @Select("SELECT objectKey FROM document_object_cleanup ORDER BY id LIMIT 50")
+ List<String> pendingCleanup();
+ @Delete("DELETE FROM document_object_cleanup WHERE objectKey=#{objectKey}")
+ int completeCleanup(String objectKey);
 }

@@ -1,0 +1,8 @@
+-- 已有资料表执行一次，保留旧content以兼容历史资料。
+ALTER TABLE source_document MODIFY COLUMN content LONGBLOB NULL;
+ALTER TABLE source_document ADD COLUMN objectKey VARCHAR(512) NULL;
+CREATE TABLE IF NOT EXISTS document_object_cleanup (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ objectKey VARCHAR(512) NOT NULL,
+ createTime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
