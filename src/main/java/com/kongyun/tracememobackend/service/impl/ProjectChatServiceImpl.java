@@ -16,7 +16,6 @@ import dev.langchain4j.model.chat.response.ChatResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
-import java.util.concurrent.ThreadPoolExecutor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -24,6 +23,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 @Service
@@ -168,6 +168,31 @@ public class ProjectChatServiceImpl implements ProjectChatService {
             String question,
             Long userId,
             SseEmitter emitter) {
+        long startedNanos = System.nanoTime();
+        ProjectMemoryTools tools =
+                new ProjectMemoryTools(
+                        session.getProjectId(),
+                        userId,
+                        session.getId(),
+                        runId,
+                        factAuditMapper,
+                        projectChatMapper,
+                        projectMemberService,
+                        description -> {
+                            try {
+                                event(emitter, "status", Map.of("message", description));
+                            } catch (Exception exception) {
+                                throw new IllegalStateException(exception);
+                            }
+                        });
+        tools.onTrace(
+                trace -> {
+                    try {
+                        event(emitter, "tool", trace);
+                    } catch (Exception exception) {
+                        throw new IllegalStateException(exception);
+                    }
+                });
         try {
             ProjectChatSession currentSession = requireSession(session.getId(), userId);
             if (!runId.equals(currentSession.getActiveRun())) {
@@ -175,22 +200,6 @@ public class ProjectChatServiceImpl implements ProjectChatService {
                 return;
             }
             event(emitter, "status", Map.of("message", "正在查询项目记忆"));
-            ProjectMemoryTools tools =
-                    new ProjectMemoryTools(
-                            session.getProjectId(),
-                            userId,
-                            session.getId(),
-                            runId,
-                            factAuditMapper,
-                            projectChatMapper,
-                            projectMemberService,
-                            description -> {
-                                try {
-                                    event(emitter, "status", Map.of("message", description));
-                                } catch (Exception exception) {
-                                    throw new IllegalStateException(exception);
-                                }
-                            });
             var service =
                     projectMemoryChatServiceFactory.create(
                             tools, projectChatMemory.history(session.getId()));
@@ -238,7 +247,15 @@ public class ProjectChatServiceImpl implements ProjectChatService {
                                                 ChatMessageRoleEnum.ASSISTANT,
                                                 answerText,
                                                 ChatMessageStatusEnum.COMPLETED);
+                                reply.setElapsedMillis(
+                                        (System.nanoTime() - startedNanos) / 1_000_000);
+                                if (response.tokenUsage() != null) {
+                                    reply.setInputTokens(response.tokenUsage().inputTokenCount());
+                                    reply.setOutputTokens(response.tokenUsage().outputTokenCount());
+                                }
                                 try {
+                                    reply.setToolEventsJson(
+                                            objectMapper.writeValueAsString(tools.traces()));
                                     reply.setSourcesJson(objectMapper.writeValueAsString(sources));
                                 } catch (Exception exception) {
                                     throw new IllegalStateException(exception);
@@ -252,7 +269,22 @@ public class ProjectChatServiceImpl implements ProjectChatService {
             emitter.complete();
         } catch (Exception exception) {
             log.error("项目记忆问答失败，会话：{}", session.getId(), exception);
-            stopRun(session.getId(), runId, "回答失败或依据已变化，请重新提问", ChatMessageStatusEnum.FAILED);
+            tools.recordFailure();
+            stopRun(
+                    session.getId(),
+                    runId,
+                    failureMessage(exception),
+                    ChatMessageStatusEnum.FAILED);
+            try {
+                ProjectChatMessage diagnostics = new ProjectChatMessage();
+                diagnostics.setSessionId(session.getId());
+                diagnostics.setRunId(runId);
+                diagnostics.setToolEventsJson(objectMapper.writeValueAsString(tools.traces()));
+                diagnostics.setElapsedMillis((System.nanoTime() - startedNanos) / 1_000_000);
+                projectChatMapper.saveDiagnostics(diagnostics);
+            } catch (Exception saveFailure) {
+                log.warn("保存工具轨迹失败，会话：{}", session.getId(), saveFailure);
+            }
             try {
                 event(emitter, "reset", Map.of());
                 event(emitter, "business-error", Map.of("message", "回答失败或依据已变化，请重新提问"));
@@ -261,6 +293,22 @@ public class ProjectChatServiceImpl implements ProjectChatService {
             }
             emitter.complete();
         }
+    }
+
+    /** 仅向成员展示可处理的错误原因，供应商响应和连接详情保留在服务端日志。 */
+    private String failureMessage(Exception exception) {
+        Throwable cause = exception;
+        while (cause.getCause() != null && cause.getCause() != cause) {
+            cause = cause.getCause();
+        }
+        if (exception instanceof java.util.concurrent.TimeoutException
+                || cause instanceof java.net.SocketTimeoutException) {
+            return "模型回答超时，请稍后重试";
+        }
+        if (cause instanceof BusinessException) {
+            return cause.getMessage();
+        }
+        return "模型调用或连接失败，请稍后重试；详细原因已记录在服务端日志";
     }
 
     private void stopRun(

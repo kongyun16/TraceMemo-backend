@@ -6,6 +6,7 @@ import com.kongyun.tracememobackend.manager.CosManager;
 import com.kongyun.tracememobackend.mapper.*;
 import com.kongyun.tracememobackend.model.entity.*;
 import com.kongyun.tracememobackend.model.enums.*;
+import com.kongyun.tracememobackend.model.vo.DocumentImportVO;
 import com.kongyun.tracememobackend.service.*;
 
 import lombok.RequiredArgsConstructor;
@@ -16,6 +17,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 
@@ -51,6 +55,20 @@ public class DocumentServiceImpl implements DocumentService {
     @Transactional
     public Long importDocument(
             Long projectId, String title, String fileType, byte[] content, Long userId) {
+        return importSource(projectId, title, fileType, content, null, null, userId)
+                .getDocumentId();
+    }
+
+    @Override
+    @Transactional
+    public DocumentImportVO importSource(
+            Long projectId,
+            String title,
+            String fileType,
+            byte[] content,
+            Long previousDocumentId,
+            String revisionReason,
+            Long userId) {
         requireWritable(projectId, userId);
         ThrowUtils.throwIf(
                 title == null || title.isBlank() || title.length() > 200,
@@ -64,10 +82,61 @@ public class DocumentServiceImpl implements DocumentService {
                 !"txt".equals(fileType) && !"docx".equals(fileType),
                 ErrorCode.PARAMS_ERROR,
                 "仅支持TXT和DOCX");
+        SourceDocument previous = null;
+        Long groupId = null;
+        int revisionNumber = 1;
+        if (previousDocumentId != null) {
+            previous = documentMapper.lockById(previousDocumentId);
+            ThrowUtils.throwIf(
+                    previous == null || !projectId.equals(previous.getProjectId()),
+                    ErrorCode.PARAMS_ERROR,
+                    "修订来源不属于当前项目或已删除");
+            ThrowUtils.throwIf(
+                    revisionReason == null
+                            || revisionReason.isBlank()
+                            || revisionReason.length() > 1000,
+                    ErrorCode.PARAMS_ERROR,
+                    "请填写1至1000字修订说明");
+            groupId =
+                    previous.getDocumentGroupId() == null
+                            ? previous.getId()
+                            : previous.getDocumentGroupId();
+            var history = documentMapper.revisions(projectId, groupId);
+            ThrowUtils.throwIf(
+                    !history.getFirst().getId().equals(previousDocumentId),
+                    ErrorCode.OPERATION_ERROR,
+                    "该资料已有更新修订，请从最新版本继续修订");
+            revisionNumber = history.getFirst().getRevisionNumber() + 1;
+        }
+        // 持有项目锁期间补齐历史文件哈希，兼容COS迁移前后已上传的资料。
+        for (SourceDocument legacy : documentMapper.withoutHash(projectId)) {
+            byte[] original = legacy.getContent();
+            if (original == null && legacy.getObjectKey() != null) {
+                try {
+                    original = cosManager.getObject(legacy.getObjectKey());
+                } catch (Exception exception) {
+                    log.warn("历史资料哈希暂未补齐，资料ID：{}", legacy.getId(), exception);
+                    continue;
+                }
+            }
+            if (original != null) {
+                legacy.setContentHash(hash(legacy.getFileType(), original));
+                documentMapper.updateHash(legacy);
+            }
+        }
+        String contentHash = hash(fileType, content);
+        SourceDocument duplicate = documentMapper.findByHash(projectId, contentHash);
+        if (duplicate != null) return importResult(duplicate, true);
+
         SourceDocument document = new SourceDocument();
         document.setProjectId(projectId);
         document.setTitle(title.strip());
         document.setFileType(fileType);
+        document.setContentHash(contentHash);
+        document.setDocumentGroupId(groupId);
+        document.setPreviousDocumentId(previousDocumentId);
+        document.setRevisionNumber(revisionNumber);
+        document.setRevisionReason(previous == null ? "首次导入" : revisionReason.strip());
         String objectKey = "documents/" + projectId + "/" + UUID.randomUUID() + "." + fileType;
         // 先注册回滚清理，上传超时但远端已成功时也可清理本次唯一对象。
         TransactionSynchronizationManager.registerSynchronization(
@@ -89,8 +158,42 @@ public class DocumentServiceImpl implements DocumentService {
         document.setUploaderId(userId);
         document.setStatus(DocumentStatusEnum.FAILED);
         documentMapper.insert(document);
+        if (groupId == null) {
+            documentMapper.initializeGroup(document.getId());
+            document.setDocumentGroupId(document.getId());
+        }
         parse(document);
-        return document.getId();
+        return importResult(document, false);
+    }
+
+    private String hash(String fileType, byte[] content) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            digest.update(fileType.getBytes(StandardCharsets.UTF_8));
+            digest.update((byte) 0);
+            return HexFormat.of().formatHex(digest.digest(content));
+        } catch (java.security.NoSuchAlgorithmException exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    private DocumentImportVO importResult(SourceDocument document, boolean duplicate) {
+        DocumentImportVO result = new DocumentImportVO();
+        result.setDocumentId(document.getId());
+        result.setDuplicate(duplicate);
+        result.setTitle(document.getTitle());
+        result.setRevisionNumber(document.getRevisionNumber());
+        return result;
+    }
+
+    @Override
+    public List<SourceDocument> revisions(Long documentId, Long userId) {
+        SourceDocument document = get(documentId, userId);
+        Long groupId =
+                document.getDocumentGroupId() == null
+                        ? document.getId()
+                        : document.getDocumentGroupId();
+        return documentMapper.revisions(document.getProjectId(), groupId);
     }
 
     /** 解析失败也保留原始资料，供查看原因及重新解析。 */

@@ -57,8 +57,16 @@ public interface ProjectChatMapper {
 
     @Update(
             "UPDATE project_chat_message SET"
-                    + " content=#{content},status=#{status},sourcesJson=#{sourcesJson} WHERE"
-                    + " sessionId=#{sessionId} AND runId=#{runId} AND role='ASSISTANT' AND"
-                    + " status='RUNNING'")
+                + " content=#{content},status=#{status},sourcesJson=#{sourcesJson},toolEventsJson=#{toolEventsJson},elapsedMillis=#{elapsedMillis},inputTokens=#{inputTokens},outputTokens=#{outputTokens}"
+                + " WHERE sessionId=#{sessionId} AND runId=#{runId} AND role='ASSISTANT' AND"
+                + " status='RUNNING'")
     int complete(ProjectChatMessage message);
+
+    @Update(
+            """
+            UPDATE project_chat_message
+            SET toolEventsJson=#{toolEventsJson},elapsedMillis=#{elapsedMillis}
+            WHERE sessionId=#{sessionId} AND runId=#{runId} AND role='ASSISTANT'
+            """)
+    int saveDiagnostics(ProjectChatMessage message);
 }

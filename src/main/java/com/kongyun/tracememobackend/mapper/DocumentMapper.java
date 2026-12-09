@@ -10,8 +10,9 @@ import java.util.List;
 @Mapper
 public interface DocumentMapper {
     @Insert(
-            "INSERT INTO source_document(projectId,title,fileType,objectKey,uploaderId,status)"
-                + " VALUES(#{projectId},#{title},#{fileType},#{objectKey},#{uploaderId},#{status})")
+            "INSERT INTO"
+                + " source_document(projectId,title,fileType,objectKey,uploaderId,status,contentHash,documentGroupId,previousDocumentId,revisionNumber,revisionReason)"
+                + " VALUES(#{projectId},#{title},#{fileType},#{objectKey},#{uploaderId},#{status},#{contentHash},#{documentGroupId},#{previousDocumentId},#{revisionNumber},#{revisionReason})")
     @Options(useGeneratedKeys = true, keyProperty = "id")
     int insert(SourceDocument document);
 
@@ -19,9 +20,10 @@ public interface DocumentMapper {
     SourceDocument lockById(Long id);
 
     @Select(
-            "SELECT id,projectId,title,fileType,uploaderId,status,failureReason,createTime FROM"
-                + " source_document WHERE projectId=#{projectId} AND LOCATE(#{keyword},title)>0"
-                + " ORDER BY id DESC LIMIT #{pageSize} OFFSET #{offset}")
+            "SELECT"
+                + " id,projectId,title,fileType,uploaderId,status,failureReason,createTime,contentHash,documentGroupId,previousDocumentId,revisionNumber,revisionReason"
+                + " FROM source_document WHERE projectId=#{projectId} AND"
+                + " LOCATE(#{keyword},title)>0 ORDER BY id DESC LIMIT #{pageSize} OFFSET #{offset}")
     List<SourceDocument> list(
             @Param("projectId") Long projectId,
             @Param("keyword") String keyword,
@@ -30,17 +32,18 @@ public interface DocumentMapper {
 
     @Select(
             "SELECT COUNT(*) FROM source_document WHERE projectId=#{projectId} AND"
-                + " LOCATE(#{keyword},title)>0")
+                    + " LOCATE(#{keyword},title)>0")
     long count(@Param("projectId") Long projectId, @Param("keyword") String keyword);
 
     @Select(
-            "SELECT id,projectId,title,fileType,uploaderId,status,failureReason,createTime FROM"
-                + " source_document WHERE id=#{id}")
+            "SELECT"
+                + " id,projectId,title,fileType,uploaderId,status,failureReason,createTime,contentHash,documentGroupId,previousDocumentId,revisionNumber,revisionReason"
+                + " FROM source_document WHERE id=#{id}")
     SourceDocument findById(Long id);
 
     @Update(
             "UPDATE source_document SET status=#{status},failureReason=#{failureReason} WHERE"
-                + " id=#{id}")
+                    + " id=#{id}")
     int updateResult(SourceDocument document);
 
     @Delete("DELETE FROM source_document WHERE id=#{id}")
@@ -48,7 +51,7 @@ public interface DocumentMapper {
 
     @Select(
             "SELECT * FROM source_paragraph WHERE documentId=#{documentId} ORDER BY"
-                + " paragraphNumber")
+                    + " paragraphNumber")
     List<SourceParagraph> paragraphs(Long documentId);
 
     @Delete("DELETE FROM source_paragraph WHERE documentId=#{documentId}")
@@ -56,7 +59,7 @@ public interface DocumentMapper {
 
     @Insert(
             "INSERT INTO source_paragraph(documentId,paragraphNumber,content)"
-                + " VALUES(#{documentId},#{paragraphNumber},#{content})")
+                    + " VALUES(#{documentId},#{paragraphNumber},#{content})")
     int insertParagraph(SourceParagraph paragraph);
 
     @Insert("INSERT INTO document_object_cleanup(objectKey) VALUES(#{objectKey})")
@@ -67,4 +70,33 @@ public interface DocumentMapper {
 
     @Delete("DELETE FROM document_object_cleanup WHERE objectKey=#{objectKey}")
     int completeCleanup(String objectKey);
+
+    @Select(
+            "SELECT * FROM source_document WHERE projectId=#{projectId} AND contentHash=#{hash}"
+                    + " ORDER BY id LIMIT 1")
+    SourceDocument findByHash(@Param("projectId") Long projectId, @Param("hash") String hash);
+
+    @Select(
+            "SELECT * FROM source_document WHERE projectId=#{projectId} AND contentHash IS NULL"
+                    + " ORDER BY id")
+    List<SourceDocument> withoutHash(Long projectId);
+
+    @Update("UPDATE source_document SET contentHash=#{contentHash} WHERE id=#{id}")
+    int updateHash(SourceDocument document);
+
+    @Update(
+            "UPDATE source_document SET documentGroupId=#{id} WHERE id=#{id} AND documentGroupId IS"
+                    + " NULL")
+    int initializeGroup(Long id);
+
+    @Select(
+            """
+            SELECT id,projectId,title,fileType,uploaderId,status,failureReason,createTime,
+                   documentGroupId,previousDocumentId,revisionNumber,revisionReason
+            FROM source_document
+            WHERE projectId=#{projectId} AND COALESCE(documentGroupId,id)=#{groupId}
+            ORDER BY revisionNumber DESC,id DESC
+            """)
+    List<SourceDocument> revisions(
+            @Param("projectId") Long projectId, @Param("groupId") Long groupId);
 }

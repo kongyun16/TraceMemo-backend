@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS project_chat_message (
  id BIGINT AUTO_INCREMENT PRIMARY KEY, sessionId VARCHAR(36) NOT NULL,
  runId VARCHAR(36) NOT NULL, role VARCHAR(16) NOT NULL, content MEDIUMTEXT NOT NULL,
  status VARCHAR(16) NOT NULL, sourcesJson MEDIUMTEXT NULL,
+ toolEventsJson MEDIUMTEXT NULL, elapsedMillis BIGINT NULL, inputTokens INT NULL, outputTokens INT NULL,
  createTime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
  INDEX idx_session(sessionId,id), UNIQUE KEY uk_run_role(runId,role),
  FOREIGN KEY(sessionId) REFERENCES project_chat_session(id) ON DELETE CASCADE

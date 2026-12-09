@@ -1,6 +1,8 @@
 CREATE TABLE IF NOT EXISTS source_document (
  id BIGINT AUTO_INCREMENT PRIMARY KEY, projectId BIGINT NOT NULL, title VARCHAR(200) NOT NULL,
  fileType VARCHAR(16) NOT NULL, content LONGBLOB NULL, objectKey VARCHAR(512) NULL, uploaderId BIGINT NOT NULL,
+ contentHash VARCHAR(64) NULL, documentGroupId BIGINT NULL, previousDocumentId BIGINT NULL,
+ revisionNumber INT NOT NULL DEFAULT 1, revisionReason VARCHAR(1000) NULL,
  status VARCHAR(16) NOT NULL, failureReason VARCHAR(500), createTime DATETIME DEFAULT CURRENT_TIMESTAMP,
  INDEX idx_project(projectId,id), FOREIGN KEY(projectId) REFERENCES project(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -60,6 +60,51 @@ public class DocumentController {
                         userService.getLoginUser(request).getId()));
     }
 
+    /** 返回重复导入信息，前端可以直接打开已存在的资料。 */
+    @PostMapping("/import/upload")
+    public BaseResponse<com.kongyun.tracememobackend.model.vo.DocumentImportVO> importUpload(
+            @RequestParam Long projectId,
+            @RequestParam MultipartFile file,
+            @RequestParam(required = false) Long previousDocumentId,
+            @RequestParam(required = false) String revisionReason,
+            HttpServletRequest request)
+            throws java.io.IOException {
+        String name = Optional.ofNullable(file.getOriginalFilename()).orElse("");
+        String type = name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+        return ResultUtils.success(
+                documentService.importSource(
+                        projectId,
+                        name,
+                        type,
+                        file.getBytes(),
+                        previousDocumentId,
+                        revisionReason,
+                        userService.getLoginUser(request).getId()));
+    }
+
+    @PostMapping("/import/text")
+    public BaseResponse<com.kongyun.tracememobackend.model.vo.DocumentImportVO> importSourceText(
+            @RequestBody DocumentTextRequest body, HttpServletRequest request) {
+        return ResultUtils.success(
+                documentService.importSource(
+                        body.getProjectId(),
+                        body.getTitle(),
+                        "txt",
+                        Optional.ofNullable(body.getText())
+                                .orElse("")
+                                .getBytes(StandardCharsets.UTF_8),
+                        body.getPreviousDocumentId(),
+                        body.getRevisionReason(),
+                        userService.getLoginUser(request).getId()));
+    }
+
+    @GetMapping("/revisions")
+    public BaseResponse<List<SourceDocument>> revisions(
+            @RequestParam Long documentId, HttpServletRequest request) {
+        return ResultUtils.success(
+                documentService.revisions(documentId, userService.getLoginUser(request).getId()));
+    }
+
     /** 按项目和资料名称分页查询，访问权限由资料服务校验。 */
     @GetMapping("/list")
     public BaseResponse<Page<SourceDocument>> list(

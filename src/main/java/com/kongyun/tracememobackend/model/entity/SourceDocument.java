@@ -31,6 +31,21 @@ public class SourceDocument {
     /** COS对象标识，仅供服务端读写。 */
     private String objectKey;
 
+    /** 文件格式与原始字节的SHA-256，用于同项目精确去重。 */
+    private String contentHash;
+
+    /** 首次导入资料ID，修订版共用该分组标识。 */
+    private Long documentGroupId;
+
+    /** 本次修订基于的资料ID。 */
+    private Long previousDocumentId;
+
+    /** 资料修订序号，每份修订独立保存原文件与段落。 */
+    private int revisionNumber = 1;
+
+    /** 上传修订版时填写的变化说明。 */
+    private String revisionReason;
+
     /** 上传成员ID。 */
     private Long uploaderId;
 

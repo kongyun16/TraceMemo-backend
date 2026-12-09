@@ -41,6 +41,19 @@ class DocumentIntegrationTest {
                                     connection.getCatalog(),
                                     null,
                                     "source_document",
+                                    "contentHash")) {
+                if (!columns.next()) {
+                    ScriptUtils.executeSqlScript(
+                            connection, new FileSystemResource("sql/document_revision.sql"));
+                }
+            }
+            try (var columns =
+                    connection
+                            .getMetaData()
+                            .getColumns(
+                                    connection.getCatalog(),
+                                    null,
+                                    "source_document",
                                     "objectKey")) {
                 if (!columns.next()) {
                     ScriptUtils.executeSqlScript(
@@ -48,6 +61,86 @@ class DocumentIntegrationTest {
                 }
             }
         }
+    }
+
+    @Test
+    void deduplicatesAndPreservesRevisionChain() {
+        Long userId =
+                userService.userRegister(
+                        "revision-" + UUID.randomUUID(), "password123", "password123");
+        Long outsider =
+                userService.userRegister(
+                        "revision-out-" + UUID.randomUUID(), "password123", "password123");
+        ProjectCreateRequest create = new ProjectCreateRequest();
+        create.setProjectName("资料修订测试");
+        Long projectId = projectService.create(create, userId);
+        byte[] first = "样片计划12月11日交付。".getBytes(StandardCharsets.UTF_8);
+        byte[] second = "样片计划12月14日交付。".getBytes(StandardCharsets.UTF_8);
+        var original =
+                documentService.importSource(projectId, "原版纪要", "txt", first, null, null, userId);
+        var duplicate =
+                documentService.importSource(projectId, "换名纪要", "txt", first, null, null, userId);
+        assertTrue(duplicate.isDuplicate());
+        assertEquals(original.getDocumentId(), duplicate.getDocumentId());
+        assertEquals(1, documentService.list(projectId, "", 1, 10, userId).getTotalRow());
+        var revision =
+                documentService.importSource(
+                        projectId,
+                        "修订纪要",
+                        "txt",
+                        second,
+                        original.getDocumentId(),
+                        "交付日期调整",
+                        userId);
+        assertFalse(revision.isDuplicate());
+        assertEquals(2, revision.getRevisionNumber());
+        var history = documentService.revisions(revision.getDocumentId(), userId);
+        assertEquals(2, history.size());
+        assertEquals(original.getDocumentId(), history.getFirst().getPreviousDocumentId());
+        assertTrue(
+                documentService
+                        .paragraphs(original.getDocumentId(), userId)
+                        .getFirst()
+                        .getContent()
+                        .contains("11日"));
+        assertTrue(
+                documentService
+                        .paragraphs(revision.getDocumentId(), userId)
+                        .getFirst()
+                        .getContent()
+                        .contains("14日"));
+        var repeatedRevision =
+                documentService.importSource(
+                        projectId, "重传", "txt", second, revision.getDocumentId(), "重复上传", userId);
+        assertTrue(repeatedRevision.isDuplicate());
+        assertEquals(2, documentService.revisions(original.getDocumentId(), userId).size());
+        assertThrows(
+                BusinessException.class,
+                () ->
+                        documentService.importSource(
+                                projectId,
+                                "越权",
+                                "txt",
+                                first,
+                                revision.getDocumentId(),
+                                "不允许",
+                                outsider));
+        assertThrows(
+                BusinessException.class,
+                () ->
+                        documentService.importSource(
+                                projectId,
+                                "旧版修订",
+                                "txt",
+                                first,
+                                original.getDocumentId(),
+                                "基于旧版本",
+                                userId));
+        Long otherProject = projectService.create(create, userId);
+        var independent =
+                documentService.importSource(
+                        otherProject, "其他项目", "txt", first, null, null, userId);
+        assertFalse(independent.isDuplicate());
     }
 
     @Test

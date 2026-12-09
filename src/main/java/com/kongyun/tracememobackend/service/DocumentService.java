@@ -11,6 +11,19 @@ public interface DocumentService {
     /** 导入原始资料，保存COS对象标识并生成原文段落。 */
     Long importDocument(Long projectId, String title, String fileType, byte[] content, Long userId);
 
+    /** 导入或创建修订版，同内容复用现有资料。 */
+    com.kongyun.tracememobackend.model.vo.DocumentImportVO importSource(
+            Long projectId,
+            String title,
+            String fileType,
+            byte[] content,
+            Long previousDocumentId,
+            String revisionReason,
+            Long userId);
+
+    /** 查询同一资料的修订历史。 */
+    List<SourceDocument> revisions(Long documentId, Long userId);
+
     /** 校验项目成员权限后按名称分页查询资料。 */
     Page<SourceDocument> list(
             Long projectId, String keyword, int pageNum, int pageSize, Long userId);

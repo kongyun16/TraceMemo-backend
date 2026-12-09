@@ -45,6 +45,19 @@ class ProjectChatIntegrationTest {
     void schema() throws Exception {
         try (var connection = jdbcTemplate.getDataSource().getConnection()) {
             ScriptUtils.executeSqlScript(connection, new FileSystemResource("sql/chat.sql"));
+            try (var columns =
+                    connection
+                            .getMetaData()
+                            .getColumns(
+                                    connection.getCatalog(),
+                                    null,
+                                    "project_chat_message",
+                                    "toolEventsJson")) {
+                if (!columns.next()) {
+                    ScriptUtils.executeSqlScript(
+                            connection, new FileSystemResource("sql/chat_diagnostics.sql"));
+                }
+            }
         }
     }
 
@@ -174,7 +187,17 @@ class ProjectChatIntegrationTest {
                     BusinessException.class,
                     () -> projectChatService.messages(first.getId(), null, outsiderId));
             projectChatService.send(question(first.getId(), "样片哪天交？"), userId);
-            assertTrue(awaitAnswer(first.getId(), userId).getContent().contains("12月11日"));
+            ProjectChatMessage firstAnswer = awaitAnswer(first.getId(), userId);
+            assertTrue(firstAnswer.getContent().contains("12月11日"));
+            assertNotNull(firstAnswer.getElapsedMillis());
+            assertTrue(firstAnswer.getToolEventsJson().contains("searchProjectFacts"));
+            assertTrue(firstAnswer.getToolEventsJson().contains("COMPLETED"));
+            assertTrue(
+                    projectChatService
+                            .messages(first.getId(), null, userId)
+                            .getLast()
+                            .getToolEventsJson()
+                            .contains("getCurrentFacts"));
 
             version.setId(null);
             version.setVersion(2);
