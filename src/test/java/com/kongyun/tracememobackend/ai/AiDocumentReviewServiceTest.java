@@ -11,7 +11,19 @@ class AiDocumentReviewServiceTest {
     private AiDocumentReviewService aiDocumentReviewService;
     @Test
     void reviewDocument() {
-        String s = aiDocumentReviewService.reviewDocument("我是违法的");
-        Assertions.assertNotNull(s);
+        var result = aiDocumentReviewService.reviewDocument("{\"documentId\":1,\"title\":\"周会\",\"paragraphs\":[{\"paragraphId\":101,\"text\":\"李昕负责后端开发。\"}]}");
+        Assertions.assertNotNull(result);
+        Assertions.assertNotNull(result.getCandidates());
+        Assertions.assertNotNull(result.getWarnings());
+        Assertions.assertFalse(result.getCandidates().isEmpty());
+        result.getCandidates().forEach(candidate -> {
+            Assertions.assertNotNull(candidate.getNature());
+            Assertions.assertFalse(candidate.getEvidence().isEmpty());
+            candidate.getEvidence().forEach(evidence -> {
+                Assertions.assertEquals(101L, evidence.getParagraphId());
+                Assertions.assertFalse(evidence.getQuote().isBlank());
+                Assertions.assertTrue("李昕负责后端开发。".contains(evidence.getQuote()));
+            });
+        });
     }
 }
