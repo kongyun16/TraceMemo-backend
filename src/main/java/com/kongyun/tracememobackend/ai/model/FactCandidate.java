@@ -1,10 +1,14 @@
 package com.kongyun.tracememobackend.ai.model;
 
 import lombok.Data;
+
 import java.util.List;
 
 @Data
 public class FactCandidate {
+
+    /** 负责人、交付日期或客户偏好。 */
+    private FactType factType;
 
     /** 原文明确提到的主体。 */
     private String subject;
