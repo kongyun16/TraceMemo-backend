@@ -95,7 +95,12 @@
             <version>1.1.0-beta7</version>
         </dependency>
 
-
+<!--    腾讯云对象存储-->
+        <dependency>
+            <groupId>com.qcloud</groupId>
+            <artifactId>cos_api</artifactId>
+            <version>5.6.227</version>
+        </dependency>
     </dependencies>
 
     <build>
